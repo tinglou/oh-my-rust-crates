@@ -689,6 +689,46 @@ serde = { version = "1.0", features = ["std"] }
     }
 
     #[test]
+    fn merges_identical_string_entries() {
+        let text = r#"[workspace.dependencies]
+foo = "1"
+foo = "1"
+"#;
+        let result = merge(text);
+        assert_eq!(result.merged, 1);
+        assert_eq!(result.text.matches("foo =").count(), 1);
+        assert!(result.text.contains("foo = \"1\""));
+    }
+
+    #[test]
+    fn merges_multiple_identical_string_entries() {
+        let text = r#"[workspace.dependencies]
+foo = "1"
+foo = "1"
+foo = "1"
+"#;
+        let result = merge(text);
+        assert_eq!(result.merged, 2);
+        assert_eq!(result.text.matches("foo =").count(), 1);
+        assert!(result.text.contains("foo = \"1\""));
+    }
+
+    #[test]
+    fn merges_identical_string_entries_with_comments() {
+        let text = r#"[workspace.dependencies]
+# first
+foo = "1"
+# second
+foo = "1"
+"#;
+        let result = merge(text);
+        assert_eq!(result.merged, 1);
+        assert_eq!(result.text.matches("foo =").count(), 1);
+        assert!(result.text.contains("# first"));
+        assert!(result.text.contains("# second"));
+    }
+
+    #[test]
     fn merges_string_and_inline_table() {
         let text = r#"[workspace.dependencies]
 serde = "1"
