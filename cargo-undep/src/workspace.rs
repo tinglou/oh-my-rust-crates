@@ -781,4 +781,32 @@ serde = { version = "1", features = ["derive"] }
         );
         assert!(workspace.manifest_text.contains("features = [\"derive\"]"));
     }
+
+    #[test]
+    fn load_for_sort_merges_identical_workspace_dependencies() {
+        let root = temp_dir("sort-identical-duplicates");
+        let manifest = root.join("Cargo.toml");
+        write(
+            &manifest,
+            r#"[workspace]
+members = []
+
+[workspace.dependencies]
+foo = "1"
+foo = "1"
+"#,
+        );
+
+        assert!(Workspace::load(&manifest).is_err());
+
+        let workspace = Workspace::load_for_sort(&manifest).unwrap();
+        assert_eq!(workspace.merged_duplicates, 1);
+        assert_eq!(workspace.dependencies.len(), 1);
+        assert_eq!(workspace.dependencies[0].name, "foo");
+        assert_eq!(workspace.manifest_text.matches("foo =").count(), 1);
+        assert_eq!(
+            workspace.original_manifest_text.matches("foo =").count(),
+            2
+        );
+    }
 }
