@@ -289,7 +289,7 @@ pub fn plan_scoped(workspace: &Workspace, scope: Option<&Path>) -> Result<HoistP
                 item,
             ) {
                 ParseResult::Declaration(declaration) => {
-                    let detail = declaration_detail(&declaration);
+                    let detail = declaration_detail(&declaration, &workspace.root_dir);
                     skipped_details
                         .entry(name.to_string())
                         .or_default()
@@ -801,32 +801,39 @@ fn describe_source(source: &Source, root_dir: &Path) -> String {
 
 /// Produce a compact string describing a declaration's source, suitable for
 /// displaying alongside the manifest path in conflict output.
-fn declaration_detail(decl: &Declaration) -> String {
+///
+/// The result includes every field that can differ between declarations so
+/// that conflict output shows the concrete value each manifest contributed
+/// (e.g. `default-features = true` vs `default-features = false`) instead of
+/// only the version number.
+fn declaration_detail(decl: &Declaration, root_dir: &Path) -> String {
+    let mut parts = Vec::new();
+    parts.push(format!("default-features = {}", decl.default_features));
     match &decl.source {
-        Source::Version(v) => v.clone(),
-        Source::Path {
-            path: _,
-            version: Some(v),
-        } => {
-            format!("version = {v}")
+        Source::Version(v) => parts.push(format!("version = {v:?}")),
+        Source::Path { path, version } => {
+            parts.push(format!("path = {}", path_string(path, root_dir)));
+            if let Some(v) = version {
+                parts.push(format!("version = {v:?}"));
+            }
         }
-        Source::Path {
-            path: _,
-            version: None,
-        } => String::new(),
-        Source::Git {
-            source,
-            version: Some(v),
-        } => {
-            format!("git = {}, version = {v}", source.git)
-        }
-        Source::Git {
-            source,
-            version: None,
-        } => {
-            format!("git = {}", source.git)
+        Source::Git { source, version } => {
+            parts.push(format!("git = {:?}", source.git));
+            if let Some(branch) = &source.branch {
+                parts.push(format!("branch = {branch:?}"));
+            }
+            if let Some(tag) = &source.tag {
+                parts.push(format!("tag = {tag:?}"));
+            }
+            if let Some(rev) = &source.rev {
+                parts.push(format!("rev = {rev:?}"));
+            }
+            if let Some(v) = version {
+                parts.push(format!("version = {v:?}"));
+            }
         }
     }
+    parts.join(", ")
 }
 
 fn path_string(path: &Path, root_dir: &Path) -> String {
