@@ -88,6 +88,7 @@ impl Build {
 
         let mut config = cmake::Config::new(source_dir);
         config
+        .cflag("-D_GNU_SOURCE")   // <-- 加这一行，CentOS 7 glibc 2.17 需要
             .define("BUILD_STATIC_LIBS", "ON")
             .define("BUILD_SHARED_LIBS", "OFF")
             .define("CMAKE_BUILD_TYPE", "Release")

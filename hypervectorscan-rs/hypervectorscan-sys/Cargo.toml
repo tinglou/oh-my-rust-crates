@@ -19,7 +19,7 @@ doctest = false
 [dependencies]
 
 [build-dependencies]
-hyperscan-src = { path = "../hyperscan-src", version = "5.4.2-4", optional = true }
+hyperscan-src = { path = "../hyperscan-src", version = "5.4.2-5", optional = true }
 vectorscan-src = { path = "../vectorscan-src", version = "5.4.13", optional = true }
 
 anyhow = "1"
