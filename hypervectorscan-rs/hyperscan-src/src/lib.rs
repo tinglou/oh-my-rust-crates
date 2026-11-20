@@ -82,6 +82,10 @@ impl Build {
             "cargo:warning=Vendored Hyperscan build — requires: cmake, C++ compiler, ragel, boost-dev"
         );
         let source_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("hyperscan");
+
+        // patch
+        patch_cmake_lists(&source_dir);
+
         let mut config = cmake::Config::new(source_dir);
         config
             .define("BUILD_STATIC_LIBS", "ON")
@@ -126,5 +130,65 @@ impl Build {
             lib_dir,
             libs: vec!["hs".into(), "hs_runtime".into()],
         }
+    }
+}
+
+use std::path::Path;
+
+/// Patch the bundled hyperscan CMakeLists.txt to prevent `-isystem /usr/include`
+/// from breaking gcc 11+'s `#include_next` chain for C++ standard library headers.
+///
+/// # Background
+///
+/// hyperscan's CMakeLists.txt uses `find_package(OpenSSL REQUIRED)` followed by
+/// `include_directories(SYSTEM ${OPENSSL_INCLUDE_DIR})`.  On systems where OpenSSL
+/// headers reside under `/usr/include` (RHEL/CentOS 7, Fedora, etc.), cmake
+/// generates `-isystem /usr/include`.
+///
+/// gcc 11.2.1+ responds to `-isystem /usr/include` by moving `/usr/include` to
+/// the front of the include search path — before the C++ standard library
+/// directories.  This reordering breaks `#include_next <stdlib.h>` in `<cstdlib>`,
+/// because the system header that `#include_next` expects to find *after* the C++
+/// dirs has been relocated *before* them.
+///
+/// # Fix
+///
+/// Override `CMAKE_INCLUDE_SYSTEM_FLAG_CXX` from `-isystem` to `-I` *before*
+/// cmake configure.  `-I` adds the directory without altering gcc's built-in
+/// include search order, so `#include_next` works correctly.
+///
+/// The only side-effect is losing warning suppression for OpenSSL and Boost
+/// system headers — a negligible trade-off compared to a broken build.
+///
+/// # Idempotency
+///
+/// Safe to call multiple times.  Checks for the sentinel comment
+/// `# hyperscan-src:` and returns early if already applied.
+///
+/// build() 中 cmake::Config::new(source_dir) 之前加一行：
+/// let source_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("hyperscan");
+/// patch_cmake_lists(&source_dir);
+/// let mut config = cmake::Config::new(source_dir);
+fn patch_cmake_lists(source_dir: &Path) {
+    let cmakelists = source_dir.join("CMakeLists.txt");
+    let content =
+        std::fs::read_to_string(&cmakelists).expect("Failed to read hyperscan CMakeLists.txt");
+
+    // Idempotency guard
+    if content.contains("# hyperscan-src:") {
+        return;
+    }
+
+    // Insert override after the first `endif ()` (end of Intel/Xcode isystem
+    // block) and before `set(CMAKE_INCLUDE_CURRENT_DIR 1)`.  This anchor is
+    // unique: CMakeLists.txt has exactly one occurrence of this pattern.
+    let patched = content.replacen(
+        "endif ()\n\nset(CMAKE_INCLUDE_CURRENT_DIR 1)",
+        "endif ()\n\n# hyperscan-src: override to -I to avoid gcc 11+ #include_next bug\nset(CMAKE_INCLUDE_SYSTEM_FLAG_CXX \"-I\")\n\nset(CMAKE_INCLUDE_CURRENT_DIR 1)",
+        1,
+    );
+
+    if patched != content {
+        std::fs::write(&cmakelists, patched).expect("Failed to patch hyperscan CMakeLists.txt");
     }
 }
