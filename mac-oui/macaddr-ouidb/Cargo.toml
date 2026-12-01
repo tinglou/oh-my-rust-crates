@@ -10,7 +10,7 @@ categories = [
 documentation = "https://docs.rs/macaddr-ouidb/"
 keywords = ["mac", "oui", "eui48", "wireshark", "lookup"]
 
-version = "0.3.1"
+version = "0.3.2"
 authors.workspace = true
 license.workspace = true
 edition.workspace = true
