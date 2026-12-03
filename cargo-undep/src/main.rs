@@ -54,7 +54,7 @@ fn run() -> Result<(), String> {
     };
 
     match args.mode {
-        None => report_all(&workspace),
+        None => report_all(&workspace, args.verbose),
         Some(Mode::Clean) => run_clean(
             &workspace,
             args.fix,
@@ -71,6 +71,7 @@ fn run() -> Result<(), String> {
                 args.allow_dirty,
                 &manifest_path,
                 scope,
+                args.verbose,
             )
         }
         Some(Mode::Sort) => run_sort(
@@ -89,14 +90,14 @@ fn hoist_scope<'a>(workspace: &workspace::Workspace, current_dir: &'a Path) -> O
         .then_some(current_dir)
 }
 
-fn report_all(workspace: &workspace::Workspace) -> Result<(), String> {
+fn report_all(workspace: &workspace::Workspace, verbose: bool) -> Result<(), String> {
     let unused = workspace.unused_dependencies()?;
     print_unused(workspace, &unused);
 
     let plan = hoist::plan(workspace)?;
-    print_hoist_plan(&plan);
+    print_hoist_plan(&plan, verbose);
 
-    if !unused.is_empty() || !plan.hoisted.is_empty() || !plan.skipped.is_empty() {
+    if !unused.is_empty() || !plan.hoisted.is_empty() || plan.reported_skipped(verbose).next().is_some() {
         println!();
         println!(
             "Run `cargo undep clean --fix` to remove unused dependencies or `cargo undep hoist --fix` to hoist dependencies."
@@ -157,9 +158,10 @@ fn run_hoist(
     allow_dirty: bool,
     manifest_path: &Path,
     scope: Option<&Path>,
+    verbose: bool,
 ) -> Result<(), String> {
     let plan = hoist::plan_scoped(workspace, scope)?;
-    print_hoist_plan(&plan);
+    print_hoist_plan(&plan, verbose);
 
     if !fix {
         if !plan.changes.is_empty() {
@@ -292,7 +294,7 @@ fn print_unused(workspace: &workspace::Workspace, unused: &[&workspace::Workspac
     }
 }
 
-fn print_hoist_plan(plan: &hoist::HoistPlan) {
+fn print_hoist_plan(plan: &hoist::HoistPlan, verbose: bool) {
     if !plan.hoisted.is_empty() {
         println!("Hoistable workspace dependencies ({}):", plan.hoisted.len());
         for dependency in &plan.hoisted {
@@ -322,10 +324,11 @@ fn print_hoist_plan(plan: &hoist::HoistPlan) {
         }
     }
 
-    if !plan.skipped.is_empty() {
+    let skipped: Vec<_> = plan.reported_skipped(verbose).collect();
+    if !skipped.is_empty() {
         println!();
-        println!("Skipped dependencies ({}):", plan.skipped.len());
-        for dependency in &plan.skipped {
+        println!("Skipped dependencies ({}):", skipped.len());
+        for dependency in skipped {
             let category = match dependency.conflict_type {
                 hoist::ConflictType::VersionConflict => "[version conflict] ",
                 hoist::ConflictType::DefaultFeaturesConflict => "[default-features conflict] ",

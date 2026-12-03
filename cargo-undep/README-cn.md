@@ -14,7 +14,7 @@
 
 查找可以安全地在 `[workspace.dependencies]` 中只声明一次、并由成员 crate 继承的依赖。**只把来源（`version`、`path`、`git`）移到工作区层**；成员级属性（`features`、`optional`、`default-features`）保留在成员 manifest。使用 `--fix` 时，也会对已在 `[workspace.dependencies]` 中的依赖强制把成员改为 `workspace = true`（强制继承）。
 
-在成员依赖行尾添加 `# hoist = false`、`# hoist = no` 或 `# hoist = skip` 可以让该依赖退出提升。此时所有成员中的这个依赖都保持不变，并在结果中列为跳过。注解可以与 `category` 组合，用逗号或分号分隔，顺序无关，例如 `# hoist = false, category = parsing`。
+在成员依赖行尾添加 `# hoist = false`、`# hoist = no` 或 `# hoist = skip` 可以让该依赖退出提升。此时所有成员中的这个依赖都保持不变，并在结果中列为跳过。注解可以与 `category` 组合，用逗号或分号分隔，顺序无关，例如 `# hoist = false, category = parsing`。仅因退出 hoist 而跳过的依赖默认不显示，使用 `--verbose` 查看；其他原因导致的跳过始终显示。
 
 ### `sort` — 合并重复项并按 path 和 crate 分类整理依赖表
 
@@ -62,7 +62,7 @@ cargo undep sort --fix
 ## 命令行参数
 
 ```bash
-cargo undep [clean|hoist|sort] [--fix] [--build] [--allow-dirty] [--manifest-path PATH]
+cargo undep [clean|hoist|sort] [--fix] [--build] [--allow-dirty] [--manifest-path PATH] [--verbose]
 ```
 
 | 参数 | 说明 |
@@ -74,6 +74,7 @@ cargo undep [clean|hoist|sort] [--fix] [--build] [--allow-dirty] [--manifest-pat
 | `--build` | 在 `--fix` 有文件修改后，运行 `cargo build --all-targets` 验证 |
 | `--allow-dirty` | 允许在 git 工作区有未提交修改或 git 不可用时执行 `--fix` |
 | `--manifest-path PATH` | 指定工作区根 `Cargo.toml` |
+| `--verbose` | 显示仅因退出 hoist 而跳过的依赖 |
 | `-h`, `--help` | 打印帮助 |
 | `-V`, `--version` | 打印版本 |
 
