@@ -1,10 +1,13 @@
 //! Sorting of dependency tables by path and crate category.
 //!
 //! `[workspace.dependencies]` and each member's `[dependencies]` table are
-//! sorted when they contain at least ten entries. Path dependencies are placed
-//! first, other dependencies are grouped by the first category reported by
-//! Cargo (the part before `::`), and dependencies without a category are placed
-//! last in a `misc` group.
+//! sorted when they contain at least ten entries. Smaller member tables and
+//! target-specific dependency tables are not sorted, but their trailing
+//! category annotations are still used when classifying the matching
+//! `[workspace.dependencies]` entries, and copied onto those workspace entries.
+//! Path dependencies are placed first, other dependencies are grouped by the
+//! first category reported by Cargo (the part before `::`), and dependencies
+//! without a category are placed last in a `misc` group.
 //!
 //! `toml_edit` preserves the raw formatting of each dependency, including
 //! contiguous comments above it and inline comments after it. Only the order of
@@ -15,13 +18,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use toml_edit::{DocumentMut, Item, Table, Value};
+use toml_edit::{Decor, DocumentMut, Item, Table, Value};
 
 use crate::text::{
     CATEGORY_COMMENT_PREFIX, CATEGORY_COMMENT_SUFFIX, category_from_comment, is_category_header,
     normalize_category, restore_line_endings,
 };
-use crate::workspace::Workspace;
+use crate::workspace::{DEPENDENCY_SECTIONS, Workspace};
 
 const MIN_DEPENDENCIES: usize = 10;
 
@@ -50,7 +53,7 @@ pub struct SortPlan {
 /// [`Workspace::original_manifest_text`], so a deduplication-only change is
 /// still reported even when no table is large enough to sort.
 pub fn plan(workspace: &Workspace) -> Result<SortPlan, String> {
-    let categories = Categories::load(workspace);
+    let mut categories = Categories::load(workspace);
     let workspace_dependencies =
         workspace_dependency_index(&workspace.manifest_text, &workspace.manifest_path)?;
 
@@ -68,6 +71,8 @@ pub fn plan(workspace: &Workspace) -> Result<SortPlan, String> {
             .map_err(|error| format!("failed to read {}: {error}", manifest_path.display()))?;
         manifests.insert(manifest_path.clone(), text);
     }
+
+    categories.load_member_categories(&manifests)?;
 
     let mut changes = Vec::new();
     for (manifest_path, text) in manifests {
@@ -139,6 +144,10 @@ struct WorkspaceDependencyInfo {
 #[derive(Debug, Default)]
 struct Categories {
     first: BTreeMap<String, String>,
+    /// Categories written on member dependency declarations. They are applied
+    /// when sorting `[workspace.dependencies]`, even when the member table is
+    /// small or target-specific and therefore not sorted itself.
+    member_categories: BTreeMap<String, String>,
 }
 
 impl Categories {
@@ -154,7 +163,10 @@ impl Categories {
         }
 
         match load_categories(workspace) {
-            Ok(categories) => Self { first: categories },
+            Ok(categories) => Self {
+                first: categories,
+                ..Self::default()
+            },
             Err(error) => {
                 eprintln!(
                     "warning: failed to load crate categories from `cargo metadata`: {error}; using misc for unclassified dependencies."
@@ -162,6 +174,26 @@ impl Categories {
                 Self::default()
             }
         }
+    }
+
+    fn load_member_categories(
+        &mut self,
+        manifests: &BTreeMap<PathBuf, String>,
+    ) -> Result<(), String> {
+        for (path, text) in manifests {
+            let document = text
+                .parse::<DocumentMut>()
+                .map_err(|error| format!("failed to parse {}: {error}", path.display()))?;
+            visit_dependency_entries(&document, |name, item| {
+                if let Some(category) = comment_category(item) {
+                    self.member_categories
+                        .entry(name.to_string())
+                        .or_insert(category);
+                }
+            });
+        }
+
+        Ok(())
     }
 
     fn group(&self, package: &str) -> Group {
@@ -179,7 +211,10 @@ impl Categories {
                 first.insert((*package).to_string(), category);
             }
         }
-        Self { first }
+        Self {
+            first,
+            ..Self::default()
+        }
     }
 }
 
@@ -285,7 +320,12 @@ fn sort_manifest(
         };
 
         if let Some(table) = table
-            && sort_table(table, categories, workspace_dependencies)
+            && sort_table(
+                table,
+                categories,
+                workspace_dependencies,
+                matches!(table_kind, DependencyTable::Workspace),
+            )
         {
             changed = true;
         }
@@ -309,9 +349,14 @@ fn sort_table(
     table: &mut Table,
     categories: &Categories,
     workspace_dependencies: &BTreeMap<String, WorkspaceDependencyInfo>,
+    use_member_categories: bool,
 ) -> bool {
     if table.len() < MIN_DEPENDENCIES {
         return false;
+    }
+
+    if use_member_categories {
+        copy_member_category_comments(table, &categories.member_categories);
     }
 
     let groups: BTreeMap<String, Group> = table
@@ -319,7 +364,13 @@ fn sort_table(
         .map(|(name, item)| {
             (
                 name.to_string(),
-                classify(name, item, categories, workspace_dependencies),
+                classify(
+                    name,
+                    item,
+                    categories,
+                    workspace_dependencies,
+                    use_member_categories,
+                ),
             )
         })
         .collect();
@@ -391,11 +442,82 @@ fn sort_table(
     true
 }
 
+fn visit_dependency_entries<F>(document: &DocumentMut, mut visit: F)
+where
+    F: FnMut(&str, &Item),
+{
+    for section in DEPENDENCY_SECTIONS {
+        if let Some(table) = document.get(section).and_then(Item::as_table_like) {
+            for (name, item) in table.iter() {
+                visit(name, item);
+            }
+        }
+    }
+
+    if let Some(targets) = document.get("target").and_then(Item::as_table_like) {
+        for (_, target) in targets.iter() {
+            let Some(target) = target.as_table_like() else {
+                continue;
+            };
+
+            for section in DEPENDENCY_SECTIONS {
+                if let Some(table) = target.get(section).and_then(Item::as_table_like) {
+                    for (name, item) in table.iter() {
+                        visit(name, item);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn copy_member_category_comments(table: &mut Table, member_categories: &BTreeMap<String, String>) {
+    for (name, item) in table.iter_mut() {
+        let Some(category) = member_categories.get(name.get()) else {
+            continue;
+        };
+        // The workspace entry's own annotation has the highest priority.
+        if comment_category(item).is_some() {
+            continue;
+        }
+
+        let Some(decor) = item_decor_mut(item) else {
+            continue;
+        };
+        let suffix = decor
+            .suffix()
+            .and_then(|suffix| suffix.as_str())
+            .unwrap_or_default()
+            .to_string();
+        let existing = suffix.trim_end_matches(['\r', '\n']);
+        let newline = &suffix[existing.len()..];
+        let body = existing.trim_end();
+
+        let updated = if body.is_empty() {
+            format!(" # category = {category}{newline}")
+        } else if body.contains('#') {
+            format!("{body}, category = {category}{newline}")
+        } else {
+            format!("{body} # category = {category}{newline}")
+        };
+        decor.set_suffix(updated);
+    }
+}
+
+fn item_decor_mut(item: &mut Item) -> Option<&mut Decor> {
+    match item {
+        Item::Value(value) => Some(value.decor_mut()),
+        Item::Table(table) => Some(table.decor_mut()),
+        _ => None,
+    }
+}
+
 fn classify(
     name: &str,
     item: &Item,
     categories: &Categories,
     workspace_dependencies: &BTreeMap<String, WorkspaceDependencyInfo>,
+    use_member_categories: bool,
 ) -> Group {
     let inherited = is_workspace_inherited(item)
         .then(|| workspace_dependencies.get(name))
@@ -405,6 +527,11 @@ fn classify(
     // priority, even for path dependencies.
     if let Some(category) = comment_category(item)
         .or_else(|| inherited.and_then(|dependency| dependency.category.clone()))
+        .or_else(|| {
+            use_member_categories
+                .then(|| categories.member_categories.get(name).cloned())
+                .flatten()
+        })
     {
         return Group::Category(category);
     }
@@ -726,6 +853,162 @@ kappa = "1"
         )
         .unwrap();
         assert!(sorted.is_none());
+    }
+
+    #[test]
+    fn leaves_small_and_target_tables_unchanged() {
+        let small = "[dependencies]\nzeta = \"1\" # category = parsing\nalpha = \"1\"\n";
+        let target = r#"[target.'cfg(unix)'.dependencies]
+zeta = "1" # category = parsing
+alpha = "1"
+"#;
+
+        for text in [small, target] {
+            let sorted = sort_manifest(
+                text,
+                Path::new("Cargo.toml"),
+                &[DependencyTable::Dependencies],
+                &categories(),
+                &workspace_dependencies(),
+            )
+            .unwrap();
+            assert!(sorted.is_none());
+        }
+    }
+
+    #[test]
+    fn collects_member_categories_from_small_and_target_tables() {
+        let mut manifests = BTreeMap::new();
+        manifests.insert(
+            PathBuf::from("small/Cargo.toml"),
+            "[dependencies]\nserde = { workspace = true } # category = parsing\n".to_string(),
+        );
+        manifests.insert(
+            PathBuf::from("target/Cargo.toml"),
+            "[target.'cfg(unix)'.dependencies]\ntokio = { workspace = true } # category = network\n"
+                .to_string(),
+        );
+
+        let mut categories = Categories::default();
+        categories.load_member_categories(&manifests).unwrap();
+
+        assert_eq!(
+            categories
+                .member_categories
+                .get("serde")
+                .map(String::as_str),
+            Some("parsing")
+        );
+        assert_eq!(
+            categories
+                .member_categories
+                .get("tokio")
+                .map(String::as_str),
+            Some("network")
+        );
+    }
+
+    #[test]
+    fn uses_member_category_when_sorting_workspace_dependencies() {
+        let mut categories = categories();
+        categories
+            .member_categories
+            .insert("serde".to_string(), "parsing".to_string());
+
+        let text = r#"[workspace.dependencies]
+zeta = "1"
+alpha = "1"
+beta = "1"
+gamma = "1"
+delta = "1"
+epsilon = "1"
+eta = "1"
+theta = "1"
+iota = "1"
+serde = "1"
+"#;
+        let sorted = sort_manifest(
+            text,
+            Path::new("Cargo.toml"),
+            &[DependencyTable::Workspace],
+            &categories,
+            &workspace_dependencies(),
+        )
+        .unwrap()
+        .unwrap();
+
+        let parsing = sorted
+            .find("# --- parsing ---\nserde = \"1\" # category = parsing")
+            .unwrap();
+        let misc = sorted.find("# --- misc ---\n").unwrap();
+        assert!(parsing < misc);
+        // The member annotation overrides serde's crate metadata category.
+        assert!(!sorted.contains("# --- encoding ---"));
+    }
+
+    #[test]
+    fn appends_member_category_to_existing_workspace_comment() {
+        let mut categories = categories();
+        categories
+            .member_categories
+            .insert("serde".to_string(), "parsing".to_string());
+
+        let text = r#"[workspace.dependencies]
+zeta = "1"
+alpha = "1"
+beta = "1"
+gamma = "1"
+delta = "1"
+epsilon = "1"
+eta = "1"
+theta = "1"
+iota = "1"
+serde = "1" # keep this
+"#;
+        let sorted = sort_manifest(
+            text,
+            Path::new("Cargo.toml"),
+            &[DependencyTable::Workspace],
+            &categories,
+            &workspace_dependencies(),
+        )
+        .unwrap()
+        .unwrap();
+
+        assert!(sorted.contains("serde = \"1\" # keep this, category = parsing"));
+    }
+
+    #[test]
+    fn keeps_existing_workspace_category_comment() {
+        let mut categories = categories();
+        categories
+            .member_categories
+            .insert("serde".to_string(), "parsing".to_string());
+
+        let text = r#"[workspace.dependencies]
+zeta = "1"
+alpha = "1"
+beta = "1"
+gamma = "1"
+delta = "1"
+epsilon = "1"
+eta = "1"
+theta = "1"
+iota = "1"
+serde = "1" # category = encoding
+"#;
+        let sorted = sort_manifest(
+            text,
+            Path::new("Cargo.toml"),
+            &[DependencyTable::Workspace],
+            &categories,
+            &workspace_dependencies(),
+        )
+        .unwrap()
+        .unwrap();
+
+        assert!(sorted.contains("serde = \"1\" # category = encoding"));
+        assert!(sorted.contains("# --- encoding ---\nserde = \"1\""));
     }
 
     #[test]
