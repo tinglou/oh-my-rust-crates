@@ -5,8 +5,8 @@
 # MA-S(36 bits): https://standards-oui.ieee.org/oui36/oui36.csv
 # IAB(36 bits): https://standards-oui.ieee.org/iab/iab.csv
 
-# Updated: 2026-11-01 16:13:41.431729543 +0000 UTC m=+0.000431633
-# Count: oui-24 = 40423, oui-28 = 6664, oui-36 = 11828, total = 58915
+# Updated: 2026-12-01 08:26:02.332615837 +0000 UTC m=+0.000342198
+# Count: oui-24 = 40600, oui-28 = 6706, oui-36 = 11884, total = 59190
 # Duplicate prefixes are deduplicated: the LAST occurrence (most recent
 # allocation) is kept. Dropped entries are logged to duplicate-prefix.log.
 #
@@ -5534,7 +5534,6 @@ A09805 CN OpenVox Communication
 00086E SE Hyglo
 000814 FR TIL Technologies
 0008BD US TEPG-US
-0008AE SE PacketFront Network Products
 00084F US Qualstar
 000854 TW Netronix
 00085C CN Shanghai Dare Technologies
@@ -6224,7 +6223,6 @@ A09805 CN OpenVox Communication
 00A0D6 US SBE
 00A02E GB BRAND COMMUNICATIONS
 00A0AF US WMS INDUSTRIES
-00A057 DE LANCOM Systems
 00A09F US COMMVISION
 00A06E US AUSTRON
 00A0BA US PATTON ELECTRONICS
@@ -8165,6 +8163,41 @@ A80FCA US Juniper Networks
 D0C216 IE Decawave
 4C5149 VN GSD VIET NAM TECHNOLOGY
 FCF684 US MatX
+00CE39 CN MeLE Technologies(Shenzhen)
+2CEB66 CN Huawei Device
+00A057 DE Rohde & Schwarz Networks and Cybersecurity
+544387 CN Huawei Device
+9CE087 SG Espressif Systems (Singapore)
+102513 KR LG Electronics
+4C48D4 CN HUAWEI TECHNOLOGIES
+8025D2 CN HUAWEI TECHNOLOGIES
+98C063 CN HUAWEI TECHNOLOGIES
+D4D96A CN Xiaomi Communications
+50EEF8 CN Xiaomi Communications
+4CA637 CN Hisense Home Appliances Group - Qingdao Branch
+D8E6AB US eero
+4835B6 US Silicon Laboratories
+505716 US Mellanox Technologies
+30E8B9 SG Espressif Systems (Singapore)
+C49A90 SG Espressif Systems (Singapore)
+0008AE SE Waystream
+1CF3A3 US TP-Link Systems
+54EB06 US TP-Link Systems
+E4629B KR HUMAX NETWORKS
+F800C6 CN GD Midea Air-Conditioning Equipment
+A88646 CN AltoBeam
+541BE6 CN AltoBeam
+E86301 CN SHEN ZHEN TENDA TECHNOLOGY
+40090C CN Huawei Device
+D49B0C CN Huawei Device
+74460D US Hewlett Packard Enterprise
+B44735 VG Espressif
+AC0EAB VG Espressif
+687746 CN HANSHOW TECHNOLOGY
+58A505 CN MeLE Technologies(Shenzhen)
+3CEF11 CN HUAWEI TECHNOLOGIES
+10AC64 CN HUAWEI TECHNOLOGIES
+AC8B32 CN HUAWEI TECHNOLOGIES
 00749C CN Ruijie Networks
 000FEA TW GIGA-BYTE TECHNOLOGY
 38AD2B TW Hitron Technologies
@@ -15453,7 +15486,6 @@ FCB214 US Apple
 983268 US Silicon Laboratories
 DCB4D9 CN Espressif
 EC7CBA US Hewlett Packard Enterprise
-0CA2F4 GB Chameleon Technology (UK)
 048F00 CO Rong-Paisa Electronics
 8C5C53 CN AltoBeam
 E8BFE1 MY Intel
@@ -16169,6 +16201,44 @@ BC1409 US Arista Networks
 849A10 CN Kingtype Technologies
 10018C CN Beijing Xiaomi Mobile Software
 402364 GB Serage
+84C300 CN Shenzhen SDMC Technology CP
+807039 CN Huawei Device
+901C23 CN Huawei Device
+608D28 US Motorola Mobility LLC, a Lenovo Company
+3005C8 CN Huawei Device
+D82332 SG Espressif Systems (Singapore)
+182F58 US Veritech
+1C07DD DE FRITZ! Technology
+A4053E ES BSH Electrodomésticos España
+84413C CN New H3C Technologies
+846E2F KR OHSUNG
+0CA2F4 GB Verve Energy Technology
+94B2EC US NVIDIA
+44B208 US Mellanox Technologies
+743EEA CN zte
+D860E6 CN zte
+642F4F US Microsoft
+789F5B CN HUAWEI TECHNOLOGIES
+D81EA8 CN HUAWEI TECHNOLOGIES
+DCEAD8 US Cisco Systems
+DCAB39 US Cisco Systems
+188947 CN HISENSE VISUAL TECHNOLOGY
+AC66B3 JP BUFFALO
+B83184 US Hewlett Packard Enterprise
+4860CB CN Nanjing RISC-V Institute
+3039EB US hanshow America
+5CDDCB US Silicon Laboratories
+A4E041 US Ruckus Wireless
+2CE847 US eero
+0C9AAC US Cisco Meraki
+786C77 US Arista Networks
+84BE80 CN UNIONMAN TECHNOLOGY
+A07CE4 CN HUAWEI TECHNOLOGIES
+4CAF8E CN HUAWEI TECHNOLOGIES
+A0C68F US Extreme Networks
+B0D4E6 US TP-Link Systems
+100628 US SPECTRA LOGIC
+CCDF02 CN Ruijie Networks
 6C8720 CN New H3C Technologies
 0C8D7A IL RADiflow
 FCA9F5 CN Xiaomi Communications
@@ -22178,7 +22248,6 @@ B4B5AF KR Minsung Electronics
 005039 US MARINER NETWORKS
 005095 US PERACOM NETWORKS
 0090B9 GB BERAN INSTRUMENTS
-0090A5 US SPECTRA LOGIC
 0090A3 KR Corecess
 00901F US ADTEC PRODUCTIONS
 009038 US FOUNTAIN TECHNOLOGIES
@@ -24232,7 +24301,48 @@ D48E83 US Apple
 EC43C4 TW MitraStar Technology
 28BC82 CZ AMiT Automation
 9CADE0 MY Intel
+20AD72 US eero
+34238E US eero
 94FC9A US Google
+281F81 JP SOXAI
+B07EF4 CN Hangzhou HikAuto Technology
+68D770 MY IoTronix Technologies
+8854E0 CN Xiaomi Communications
+2099EC KR 1AN
+88B8F7 US NVIDIA
+748B7F US Skullcandy
+589D44 US Raycon
+3479DF US Dell
+10D605 CN FN-LINK TECHNOLOGY
+78E04D JP Sony Interactive Entertainment
+14A07D US Microchip Technology
+B8CD2B US eero
+5C6CBB US IEEE Registration Authority
+0090A5 US SPECTRA LOGIC
+A07566 GB Cirrus Logic International Semiconductor
+6CD441 PT Tech4home, Lda
+F835F5 CN CLOUD NETWORK TECHNOLOGY SINGAPORE
+B8E3BF CN zte
+5C579B US Cisco Meraki
+581F8E CN HUAWEI TECHNOLOGIES
+D8EBA7 CN HUAWEI TECHNOLOGIES
+E8F043 CN COOSEA GROUP (HK)
+4868C6 DE NXP Semiconductors Germany
+C8040C US Extreme Networks
+AC9BBC CN Dongguan Edifier Esports Technology
+F4DE4D CN Nanjing Qinheng Microelectronics
+A4CBF6 CN HUAWEI TECHNOLOGIES
+D4E071 US Hewlett Packard Enterprise
+18A6A4 CN Edifier International
+D0ABDD DE ProMik
+D85CFE US Hewlett Packard Enterprise
+34BCC3 US TP-Link Systems
+54C27D CN Shenzhen Skyworth Digital Technology
+B44116 VG Espressif
+84F03B SG Espressif Systems (Singapore)
+D0E775 CN Huawei Device
+A4FCE7 CN Huawei Device
+585327 US Edgecore Americas Networking
 B00C9D CN Quectel Wireless Solutions
 F0AB1F CN zte
 7CB30A CN zte
@@ -24421,7 +24531,6 @@ B09738 CN Shenzhen Skyworth Digital Technology
 8CDF2C CN vivo Mobile Communication
 F87928 CN zte
 2C67AB AE EZELINK TELECOM
-2CD7FF DE LANCOM Systems
 98038A US Texas Instruments
 F8B8B4 CN Shenzhen Skyworth Digital Technology
 681AA4 CN Shenzhen Skyworth Digital Technology
@@ -32383,6 +32492,35 @@ BCD810 US Amazon Technologies
 888AF5 MY Intel
 B8F453 US IEEE Registration Authority
 60415A US Google
+2CD7FF DE Rohde & Schwarz Networks and Cybersecurity
+C86594 RU IP Yusupov Nargiz Nakibovich
+9884C1 CN New H3C Technologies
+341E64 CN Huawei Device
+047B43 US IEEE Registration Authority
+AC6460 IN Nokia Solutions and Networks India
+8C054D CN HUAWEI TECHNOLOGIES
+80FF60 CN HUAWEI TECHNOLOGIES
+90C046 CN Hon Hai Precision Industry
+BC47D6 FR Sagemcom Broadband SAS
+4440AB TW ASUSTek COMPUTER
+A8AB18 US Tuya Smart
+C45510 DE FRITZ! Technology
+74DFB9 US Cisco Systems
+F0B8F7 US Cisco Systems
+E4DB52 CN HUAWEI TECHNOLOGIES
+046EE5 TW HI-POWER Solution
+E4DC16 CH EM Microelectronic
+6C7CFD US eero
+0C45C6 US IEEE Registration Authority
+E8FB99 VG Espressif
+B81FD6 CN Shenzhen Inovance Technology
+E0C7DB SG Espressif Systems (Singapore)
+5838DC CN SHEN ZHEN TENDA TECHNOLOGY
+887460 CN Huawei Device
+C8919D CN Huawei Device
+88B899 CN Huawei Device
+A47AEB CN Huawei Device
+540E30 CN Huawei Device
 C85CE2 US IEEE Registration Authority
 DCEE14 CN ADT Technology
 10FFE0 TW GIGA-BYTE TECHNOLOGY
@@ -39741,7 +39879,6 @@ A82450 CN Beijing Huadianzhongxin Tech
 8C44BB CN SHEN ZHEN TENDA TECHNOLOGY
 C8E31D CN HUAWEI TECHNOLOGIES
 50ACB9 CN HUAWEI TECHNOLOGIES
-0C331B US TydenBrooks
 242BD6 US Ring
 003052 US Zhone Technologies
 2C4C7D CN New H3C Technologies
@@ -40432,9 +40569,49 @@ F02E7A US Motorola Mobility LLC, a Lenovo Company
 C08009 US Vantiva USA
 2C0C88 US Silicon Laboratories
 948580 US Amazon Technologies
-245D5B CN Bouffalo Lab (Nanjing)
-1CFC4E CN EFORT Intelligent Robot - Copyright
 D40511 CN TCL King Electrical Appliances(Huizhou)
+1CFC4E CN EFORT Intelligent Robot - Copyright
+4C64C9 CN Huawei Device
+5025FE CN Huawei Device
+70BE8E CN Huawei Device
+245D5B CN Bouffalo Lab (Nanjing)
+08F679 CN Huawei Device
+E42224 US Motorola Mobility LLC, a Lenovo Company
+8CA02C TW Arcadyan
+0C331B US TydenBrooks
+B00DA8 FR Sagemcom Broadband SAS
+E4C1D8 CN HUAWEI TECHNOLOGIES
+04958E CN HUAWEI TECHNOLOGIES
+D43F38 CN HUAWEI TECHNOLOGIES
+E4200B IN Polystack Technologies
+182162 CN New H3C Technologies
+4CE20C CN New H3C Technologies
+14F474 IN Network Orbiter
+F0276E CN AltoBeam
+2C1DBB US Tuya Smart
+0C8473 CN Bouffalo Lab (Nanjing)
+C84AF0 US Mellanox Technologies
+2CB509 US Mellanox Technologies
+FC2731 CH EM Microelectronic
+90B970 CN Shenzhen V-Link Technology
+00FD05 US Silicon Laboratories
+E0DD4B US Microsoft
+B4416B IN GX India
+707F7D HK Infinix mobility
+14BF9A US HavocAI
+C82FA4 SG Lyntera Singapore
+E0BCC8 TW nFore Technology
+C4BEAF JP Murata Manufacturing
+703C07 CN Dongguan Huayin Electronic Technology
+18797C JP Fujitsu
+347A06 BR Intelbras
+7C81AA CN Shenzhen Enrigin Technology
+BC901C CN HUAWEI TECHNOLOGIES
+EC920E US Silicon Laboratories
+E09C05 US Arista Networks
+B4FE40 CN Guangzhou Haoyang Electronic
+240E1F CN Qingdao Hisense Mobile Communication Technology
+EC877C CN Huawei Device
 40D8550D7 PR Avant Technologies
 0050C2F71 US RF Code
 0050C29CC JP Hirotech
@@ -46455,6 +46632,17 @@ D40511 CN TCL King Electrical Appliances(Huizhou)
 8C1F64D2E IT Logital
 8C1F645B9 US ViewSonic
 8C1F6481F US ViewSonic
+8C1F64873 IN Nav Wireless Technologies
+8C1F64F6A SE NoWire Connect Sweden
+8C1F64F0C SE Profcon
+8C1F64EE7 US CIAB Tech
+8C1F64DF7 -- Private
+8C1F6457F RO BlueSpace TECHNOLOGY SA
+8C1F64005 AU H Nu
+8C1F644EF US Crane Nuclear
+8C1F64B1C US BG Systems
+8C1F6489B ES Sensia Solutions
+8C1F64DDC IT MECT SRL
 8C1F64A98 US Jacobs Technology
 8C1F644A9 IT Martec Marine
 8C1F64DE5 US Gogo Business Aviation
@@ -46866,7 +47054,6 @@ D40511 CN TCL King Electrical Appliances(Huizhou)
 70B3D518F DK Newtec
 70B3D5A7F IN AUDIO VISUAL DIGITAL SYSTEMS
 70B3D5F80 TW Guan Show Technologe
-70B3D5A60 IT Pneumax
 001BC5029 FR 2 FRANCE MARINE
 70B3D54FD FR ENLESS WIRELESS
 70B3D586A US Stealth Communications
@@ -47914,6 +48101,14 @@ D40511 CN TCL King Electrical Appliances(Huizhou)
 8C1F64FAD IN LOOKMAN DISTRIBUTION
 8C1F64B11 AU RFTEQ
 8C1F646DD US ViewSonic
+8C1F64162 US Texas Space Communications
+8C1F6426D GB Blueprint Subsea
+8C1F64BE7 CA Nokia
+8C1F64667 US FireHUD - d.b.a SlateSafety
+8C1F645AB DE G.O. Engineering
+8C1F64EC7 CN Linglume (Shanghai) Technology
+8C1F64613 GB Open System Solutions
+70B3D5A60 IT Pneumax
 8C1F64E6F FR Vision Systems Safety Tech
 70B3D5119 KR YPP
 70B3D5159 IT RCH
@@ -49285,7 +49480,6 @@ D40511 CN TCL King Electrical Appliances(Huizhou)
 8C1F64528 CN Luxshare Electronic Technology (KunShan)
 8C1F64C84 FR Luceor
 8C1F64259 JP SHODEN
-8C1F64143 GB ChamSys
 8C1F6466B US Currux Vision
 8C1F64134 DE LyconSys
 8C1F64036 US Photon Counting Systems
@@ -49370,8 +49564,19 @@ D40511 CN TCL King Electrical Appliances(Huizhou)
 8C1F643EC DE SPEKTRA Schwingungstechnik und Akustik - Dresden
 8C1F64DA9 US AllLinkX
 8C1F64405 FR Digital Way
-8C1F64C1A US ViewSonic
 8C1F64282 PT LIVTC Portugal, Lda
+8C1F64A3D CA GPHY
+8C1F64C1A US ViewSonic
+8C1F64088 GB JTL Systems
+8C1F644C6 CN Shengli Technologies
+8C1F64B4B IT Elsist Srl
+8C1F6493C DE Konzept Informationssysteme
+8C1F64DBC US QHR Mothership
+8C1F649F3 IN Vardaan Electronics Industries
+8C1F64F00 IT GVision Italia
+8C1F64122 TW ArgusEye Tech
+8C1F646C0 KR CU Medical Systems
+8C1F64143 GB Chamsys
 8C1F6482B AU Flow Power
 8C1F645A7 IT RCH
 8C1F64049 FR NUANCES ORG
@@ -50822,6 +51027,19 @@ D40511 CN TCL King Electrical Appliances(Huizhou)
 8C1F649ED IN Sotech Development
 8C1F6462E US ViewSonic
 8C1F64E6C GB Fuse Energy
+8C1F6468A KR PCN
+8C1F6446E TR Optima Engineering
+8C1F64EF6 KR UNCOMMON GROUP
+8C1F6485D US Subsea Data Systems
+8C1F6433E CA SCANMEG
+8C1F64874 CA Gentec
+8C1F64545 DE Open Radio Systems
+8C1F64B5D VN Safie Vietnam
+8C1F64757 CN Shanghai Univista Industrial Software Group
+8C1F64463 US Potter Electric Signal Company
+8C1F64649 -- Private
+8C1F64B38 CN Foshan Xizhaode Technology
+8C1F649F9 IN Sanchar Link Telecom
 8C1F64D63 IL Mobileye
 8C1F643C8 SE BTG Instruments
 70B3D590E IL Maytronics
@@ -52258,11 +52476,26 @@ D40511 CN TCL King Electrical Appliances(Huizhou)
 8C1F6495F CA INVIXIUM ACCESS
 8C1F64ADD KR Intermobility
 8C1F6484F US Rouchon Industries
-8C1F6446F DE inomatic
 8C1F64A3F US ViewSonic
+8C1F64C9C ES IDNEO TECHNOLOGIES
+8C1F6446F DE inomatic
 8C1F6436B US ViewSonic
 8C1F6411C KR WITCON
-8C1F64C9C ES IDNEO TECHNOLOGIES
+8C1F644CB TW Haoyu Intelligent Technonlogy
+8C1F6418C CA Cence Power
+8C1F643BF US KanexPro
+8C1F64CE2 US Kova
+8C1F64132 CN Shenzhen Enatel Electronics
+8C1F64355 JP FAH TECH
+8C1F64EDB RU ADL Systems
+8C1F642E9 KR DataCatcher
+8C1F64172 US OPEN Alliance
+8C1F64D4B IN Rax-Tech International
+8C1F64484 CN Shenzhen Yahboom Technology
+8C1F64A53 GB ON LX
+8C1F64CDE KR TFE
+8C1F64446 US Hubbell Power Systems
+8C1F647A8 US Eldex
 C85CE27 IN SYNERGY SYSTEMS AND SOLUTIONS
 741AE09 -- Private
 C85CE2A IN San Telequip (P)
@@ -53615,7 +53848,15 @@ B8F4531 CN GANZHOU DEHUIDA TECHNOLOGY
 F82BE60 US ViewSonic
 B8F4534 US Ontic Engineering & Manufacturing
 B8F453A EE Skeleton Technologies OÜ
+B8F453E CN Shenzhen Co-believe Technology
 B8F453D KR Withusnet
+047B434 SI Medicop
+047B430 KR JUNGJUN
+5C6CBBD PL Vasco Electronics
+5C6CBBA GB Entrust Security UK
+5C6CBB1 IL Annapurna labs
+5C6CBB6 US SST AUTOMATION
+0C45C6B CN Hefei BOE Vision-electronic Technology
 B84C873 CN Shenzhen Link-all Technology
 B84C87C US SOND
 B84C87B CN Beijing Yunji Technology
@@ -54884,6 +55125,15 @@ B8F4532 JP Hamamatsu Photonics
 B8F4538 US ViewSonic
 B8F4530 IT ELS Instruments
 B8F4537 CZ Valthor
+047B43D SG ZEBO
+047B43A EE RUBISEC
+047B436 CN CZUR TECH
+047B439 US Xthings Industry
+5C6CBB8 -- Private
+5C6CBB2 CN Shenzhen Dangzhi Technology
+5C6CBB3 IN DATA KNOX DMS
+0C45C69 US Freckle Technologies
+5C6CBBE CN Shenzhen Xiangyou IoT
 B84C87A US Altronix
 8CC8F47 US TableSafe
 58E8760 CN Zhuhai Raysharp Technology
@@ -55923,7 +56173,6 @@ D0A0111 CN Shanghai Railway Communication
 78E9967 CN Beisit Electric Tech(Hangzhou)
 D0A0113 TR V-Count Teknoloji
 78E9960 CN SHENZHEN EEGUARD TECHNOLOGY
-34C8D65 ME PRIZMA GROUP DISTRIBUTION & CONSULTING D.O.O - RUBISEC
 40F3858 CN Great Talent Technology
 904E913 CN Great Talent Technology
 901564C DK LINAK
@@ -56251,6 +56500,18 @@ CCF7227 AU Electronic Security Wholesalers
 CCF722E US ASML US, LP
 5CAB222 US Santiam Labs
 B8F453B GB SDMT
+B8F4536 CN Hanque(Chengdu) Information Technology
+B8F4535 HK EMPIRETECH HK
+B8F4533 IL Annapurna labs
+047B431 US EVERBLESSED TECHNOLOGY
+047B433 CN ShenZhen MINIOLT Technology
+047B438 ES MERAK HVAC España
+34C8D65 ME RUBISEC
+047B432 GB PEAK International
+5C6CBB9 CN Certaintek
+5C6CBB0 TW DataByte Storage Technology
+0C45C6D CN Shenzhen Jingheng Digital Technology
+0C45C61 CN Tianjin Umore Technology
 D014111 IT P.B. Elettronica srl
 B84C876 CN HORIBA Precision Instruments (Beijing)
 C022F13 IN Spectra Technologies India
@@ -57577,6 +57838,11 @@ CCF7224 KR Menuit
 80A579A US ViewSonic
 5CAB225 IN Cyngrox
 B8F4539 GB PA Technology Solutions
+047B43B GB ACADEMY FOR FUTURE HEALTH
+047B43E KR SDT
+5C6CBBC FI Swegon ILTO
+5C6CBB5 US LVT
+0C45C64 CA Nokia
 C85CE20 CH Fela Management
 B84C87E -- Private
 B84C871 GB em-trak
@@ -58927,3 +59193,12 @@ CCF7220 FR OP CORE
 CCF7226 IN RIVERSIDE SOLUTIONS
 5CAB22A CN Wuxi Bravechip Technologies
 5CAB220 US InfraShield
+047B435 CN Shenzhen XJ-Micro Technology
+047B43C DE RR Technologies
+B8F453C NL Wavin T&I
+047B437 PL ICsec
+5C6CBBB US BackburnerLabs
+5C6CBB4 US Xieneix
+5C6CBB7 CN Shenzhen Electron Technology
+0C45C63 IN ZEINDIA TECH
+0C45C67 KZ Ipmatika-Kazakhstan
