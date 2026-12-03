@@ -14,7 +14,7 @@ Scans every workspace member for `workspace = true` inheritance. A workspace dep
 
 Finds dependencies that can safely be declared once in `[workspace.dependencies]` and inherited by their member crates. Moves only the source (`version`, `path`, `git`) to the workspace level; member-level attributes (`features`, `optional`, `default-features`) stay in the member crate. With `--fix`, also enforces inheritance for dependencies already declared in `[workspace.dependencies]`.
 
-Add a trailing comment `# hoist = false`, `# hoist = no`, or `# hoist = skip` to a member dependency to opt it out. The dependency is then left untouched in every member and reported as skipped.
+Add a trailing comment `# hoist = false`, `# hoist = no`, or `# hoist = skip` to a member dependency to opt it out. The dependency is then left untouched in every member and reported as skipped. Annotations can be combined with `category`, separated by commas or semicolons, in any order, for example `# hoist = false, category = parsing`.
 
 ### `sort` — Merge duplicates and group dependency tables by path and category
 

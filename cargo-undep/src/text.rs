@@ -30,30 +30,17 @@ pub(crate) fn is_category_header(line: &str) -> bool {
 
 /// Parse a `# category = <name>` annotation from a comment.
 ///
-/// The annotation may appear on any line of `comment` after an inline `#`. The
-/// returned category is normalized, i.e. the part before any `::`.
+/// The annotation may appear on any line of `comment` after an inline `#`, and
+/// may be combined with other annotations. The returned category is normalized,
+/// i.e. the part before any `::`.
 pub(crate) fn category_from_comment(comment: &str) -> Option<String> {
-    for line in comment.lines() {
-        let Some((_, comment)) = line.split_once('#') else {
-            continue;
-        };
-        let comment = comment.trim();
-        let Some(after_category) = comment.strip_prefix("category") else {
-            continue;
-        };
-        let after_category = after_category.trim();
-        let Some(value) = after_category.strip_prefix('=') else {
-            continue;
-        };
-
-        let value = value.split_whitespace().next().unwrap_or_default();
-        let value = value.trim_matches(['"', '\'', ',']);
-        if let Some(category) = normalize_category(value) {
-            return Some(category);
-        }
-    }
-
-    None
+    comment_annotations(comment)
+        .into_iter()
+        .find_map(|(key, value)| {
+            (key == "category")
+                .then(|| normalize_category(value))
+                .flatten()
+        })
 }
 
 /// Returns `true` if `comment` contains a `# category = <name>` annotation.
@@ -67,36 +54,42 @@ pub(crate) fn has_category_comment(comment: &str) -> bool {
 /// `# hoist = skip`, matched case-insensitively. They are intentionally strict
 /// so that prose comments do not disable hoisting by accident.
 pub(crate) fn hoist_disabled_from_comment(comment: &str) -> bool {
+    comment_annotations(comment)
+        .into_iter()
+        .any(|(key, value)| {
+            key.eq_ignore_ascii_case("hoist")
+                && (value.eq_ignore_ascii_case("false")
+                    || value.eq_ignore_ascii_case("no")
+                    || value.eq_ignore_ascii_case("skip"))
+        })
+}
+
+/// Collect `key = value` annotations from comment text.
+///
+/// Multiple annotations can share one trailing comment when separated by a
+/// comma or semicolon, for example `# hoist = false, category = parsing`.
+fn comment_annotations(comment: &str) -> Vec<(&str, &str)> {
+    let mut annotations = Vec::new();
+
     for line in comment.lines() {
         let Some((_, comment)) = line.split_once('#') else {
             continue;
         };
-        let comment = comment.trim();
-        let Some((key, value)) = comment.split_once('=') else {
-            continue;
-        };
-        if !key.trim().eq_ignore_ascii_case("hoist") {
-            continue;
-        }
 
-        let value = value
-            .trim()
-            .split(|character: char| {
-                character.is_whitespace() || character == ',' || character == ';'
-            })
-            .next()
-            .unwrap_or_default()
-            .trim_matches(['"', '\'', ',', ';']);
-
-        if value.eq_ignore_ascii_case("false")
-            || value.eq_ignore_ascii_case("no")
-            || value.eq_ignore_ascii_case("skip")
-        {
-            return true;
+        for part in comment.split([',', ';']) {
+            let Some((key, value)) = part.split_once('=') else {
+                continue;
+            };
+            let key = key.trim();
+            let value = value.split_whitespace().next().unwrap_or_default();
+            let value = value.trim_matches(['"', '\'', ',', ';']);
+            if !key.is_empty() && !value.is_empty() {
+                annotations.push((key, value));
+            }
         }
     }
 
-    false
+    annotations
 }
 
 /// Normalize a category name to the part before `::`.
@@ -128,7 +121,27 @@ mod tests {
             Some("development-tools")
         );
         assert_eq!(
+            category_from_comment("# category =parsing").as_deref(),
+            Some("parsing")
+        );
+        assert_eq!(
+            category_from_comment("# category= parsing").as_deref(),
+            Some("parsing")
+        );
+        assert_eq!(
             category_from_comment("# category = \"network-programming\"").as_deref(),
+            Some("network-programming")
+        );
+        assert_eq!(
+            category_from_comment("# hoist = false, category = parsing").as_deref(),
+            Some("parsing")
+        );
+        assert_eq!(
+            category_from_comment("# category = parsing, hoist = false").as_deref(),
+            Some("parsing")
+        );
+        assert_eq!(
+            category_from_comment("# hoist = false; category = network-programming").as_deref(),
             Some("network-programming")
         );
         // Must require the `=` so prose like `# categorization` is not matched.
@@ -146,12 +159,24 @@ mod tests {
     #[test]
     fn detects_hoist_opt_out_annotations() {
         assert!(hoist_disabled_from_comment(" # hoist = false\n"));
+        assert!(hoist_disabled_from_comment(" # hoist=false\n"));
+        assert!(hoist_disabled_from_comment(" # hoist =false\n"));
+        assert!(hoist_disabled_from_comment(" # hoist= false\n"));
         assert!(hoist_disabled_from_comment(" # hoist = no\n"));
         assert!(hoist_disabled_from_comment(" # hoist = skip\n"));
         assert!(hoist_disabled_from_comment(" # HOIST = FALSE\n"));
         assert!(hoist_disabled_from_comment(" # hoist=false, keep local\n"));
         assert!(hoist_disabled_from_comment(
             " # hoist = \"skip\"; see docs\n"
+        ));
+        assert!(hoist_disabled_from_comment(
+            " # hoist = false, category = parsing\n"
+        ));
+        assert!(hoist_disabled_from_comment(
+            " # category = parsing, hoist = false\n"
+        ));
+        assert!(hoist_disabled_from_comment(
+            " # category = parsing; hoist = no\n"
         ));
     }
 

@@ -14,7 +14,7 @@
 
 查找可以安全地在 `[workspace.dependencies]` 中只声明一次、并由成员 crate 继承的依赖。**只把来源（`version`、`path`、`git`）移到工作区层**；成员级属性（`features`、`optional`、`default-features`）保留在成员 manifest。使用 `--fix` 时，也会对已在 `[workspace.dependencies]` 中的依赖强制把成员改为 `workspace = true`（强制继承）。
 
-在成员依赖行尾添加 `# hoist = false`、`# hoist = no` 或 `# hoist = skip` 可以让该依赖退出提升。此时所有成员中的这个依赖都保持不变，并在结果中列为跳过。
+在成员依赖行尾添加 `# hoist = false`、`# hoist = no` 或 `# hoist = skip` 可以让该依赖退出提升。此时所有成员中的这个依赖都保持不变，并在结果中列为跳过。注解可以与 `category` 组合，用逗号或分号分隔，顺序无关，例如 `# hoist = false, category = parsing`。
 
 ### `sort` — 合并重复项并按 path 和 crate 分类整理依赖表
 

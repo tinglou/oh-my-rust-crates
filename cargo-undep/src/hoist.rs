@@ -1319,9 +1319,9 @@ name = "a"
 version = "0.1.0"
 
 [dependencies]
-serde = "1" # hoist = false
+serde = "1" # hoist = false, category = parsing
 anyhow = "1" # hoist = no
-thiserror = "1" # hoist = skip
+thiserror = "1" # category = parsing, hoist = skip
 tracing = "0.1" # hoist = true
 "#,
         );
@@ -1354,9 +1354,9 @@ tracing = "0.1" # hoist = true
         assert!(!root_text.contains("serde ="));
 
         let a_text = changed_ending(&plan, "a/Cargo.toml");
-        assert!(a_text.contains(r#"serde = "1" # hoist = false"#));
+        assert!(a_text.contains(r#"serde = "1" # hoist = false, category = parsing"#));
         assert!(a_text.contains(r#"anyhow = "1" # hoist = no"#));
-        assert!(a_text.contains(r#"thiserror = "1" # hoist = skip"#));
+        assert!(a_text.contains(r#"thiserror = "1" # category = parsing, hoist = skip"#));
         assert!(a_text.contains("tracing = { workspace = true }"));
 
         assert!(!plan.changes.iter().any(|change| {
