@@ -6,7 +6,7 @@ use std::path::{Component, Path, PathBuf};
 
 use toml_edit::{DocumentMut, InlineTable, Item, Key, Table, Value};
 
-use crate::text::restore_line_endings;
+use crate::text::{hoist_disabled_from_comment, restore_line_endings};
 use crate::workspace::{DEPENDENCY_SECTIONS, Workspace, normalize_path};
 
 const SOURCE_KEYS: &[&str] = &[
@@ -97,6 +97,8 @@ pub enum ConflictType {
     SourceTypeConflict,
     /// Version is specified by only some declarations.
     PartialVersion,
+    /// A member's trailing comment opts the dependency out of hoisting.
+    HoistDisabled,
 }
 
 /// A typed conflict: its category plus a human-readable explanation.
@@ -598,6 +600,13 @@ fn parse_declaration(
         return ParseResult::Inherited;
     }
 
+    if hoist_disabled(item) {
+        return ParseResult::Skip(Conflict::new(
+            ConflictType::HoistDisabled,
+            "disabled by a trailing `hoist = false`, `hoist = no`, or `hoist = skip` comment",
+        ));
+    }
+
     if get_str(item, "registry").is_some() || get_str(item, "registry-index").is_some() {
         return ParseResult::Skip(Conflict::new(
             ConflictType::CustomRegistry,
@@ -655,6 +664,16 @@ fn parse_declaration(
         default_features,
         source,
     }))
+}
+
+fn hoist_disabled(item: &Item) -> bool {
+    let comment = match item {
+        Item::Value(value) => value.decor().suffix().and_then(|suffix| suffix.as_str()),
+        Item::Table(table) => table.decor().suffix().and_then(|suffix| suffix.as_str()),
+        _ => None,
+    };
+
+    comment.is_some_and(hoist_disabled_from_comment)
 }
 
 fn get_str<'a>(item: &'a Item, key: &str) -> Option<&'a str> {
@@ -1284,6 +1303,69 @@ new-dep = "1"
         let a_text = changed_ending(&plan, "a/Cargo.toml");
         assert!(a_text.contains("# keep this comment"));
         assert!(a_text.contains("new-dep = { workspace = true }"));
+    }
+
+    #[test]
+    fn skips_dependencies_with_hoist_opt_out_comment() {
+        let root = temp_dir("hoist-opt-out");
+        write(
+            &root.join("Cargo.toml"),
+            "[workspace]\nmembers = [\"a\", \"b\"]\n\n[workspace.dependencies]\n",
+        );
+        write(
+            &root.join("a/Cargo.toml"),
+            r#"[package]
+name = "a"
+version = "0.1.0"
+
+[dependencies]
+serde = "1" # hoist = false
+anyhow = "1" # hoist = no
+thiserror = "1" # hoist = skip
+tracing = "0.1" # hoist = true
+"#,
+        );
+        write(
+            &root.join("b/Cargo.toml"),
+            "[package]\nname = \"b\"\nversion = \"0.1.0\"\n\n[dependencies]\nserde = \"1\"\n",
+        );
+
+        let workspace = workspace(&root);
+        let plan = plan(&workspace).unwrap();
+
+        // A single opt-out disables hoisting for the dependency in every member.
+        assert_eq!(plan.hoisted.len(), 1);
+        assert_eq!(plan.hoisted[0].name, "tracing");
+
+        let skipped: Vec<&str> = plan
+            .skipped
+            .iter()
+            .map(|dependency| dependency.name.as_str())
+            .collect();
+        assert_eq!(skipped, ["anyhow", "serde", "thiserror"]);
+        assert!(
+            plan.skipped
+                .iter()
+                .all(|dependency| dependency.conflict_type == ConflictType::HoistDisabled)
+        );
+
+        let root_text = changed(&plan, &workspace.manifest_path);
+        assert!(root_text.contains(r#"tracing = "0.1""#));
+        assert!(!root_text.contains("serde ="));
+
+        let a_text = changed_ending(&plan, "a/Cargo.toml");
+        assert!(a_text.contains(r#"serde = "1" # hoist = false"#));
+        assert!(a_text.contains(r#"anyhow = "1" # hoist = no"#));
+        assert!(a_text.contains(r#"thiserror = "1" # hoist = skip"#));
+        assert!(a_text.contains("tracing = { workspace = true }"));
+
+        assert!(!plan.changes.iter().any(|change| {
+            change
+                .path
+                .to_string_lossy()
+                .replace('\\', "/")
+                .ends_with("b/Cargo.toml")
+        }));
     }
 
     #[test]

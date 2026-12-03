@@ -14,6 +14,8 @@ Scans every workspace member for `workspace = true` inheritance. A workspace dep
 
 Finds dependencies that can safely be declared once in `[workspace.dependencies]` and inherited by their member crates. Moves only the source (`version`, `path`, `git`) to the workspace level; member-level attributes (`features`, `optional`, `default-features`) stay in the member crate. With `--fix`, also enforces inheritance for dependencies already declared in `[workspace.dependencies]`.
 
+Add a trailing comment `# hoist = false`, `# hoist = no`, or `# hoist = skip` to a member dependency to opt it out. The dependency is then left untouched in every member and reported as skipped.
+
 ### `sort` — Merge duplicates and group dependency tables by path and category
 
 Merges duplicate entries in the root `[workspace.dependencies]` table into a single entry. Duplicate keys are invalid TOML, so this repair happens before sorting and does not depend on the table size. `features` are combined as an ordered union, compatible version requirements are merged (for example `1` and `1.2` become `1.2`), and source fields such as `path`, `git`, and `package` must match. Conflicting versions or sources abort the whole run without writing any file. Comments above and after each duplicate are preserved; a `# category = ...` comment stays on the merged entry so it still controls classification.

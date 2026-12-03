@@ -14,6 +14,8 @@
 
 查找可以安全地在 `[workspace.dependencies]` 中只声明一次、并由成员 crate 继承的依赖。**只把来源（`version`、`path`、`git`）移到工作区层**；成员级属性（`features`、`optional`、`default-features`）保留在成员 manifest。使用 `--fix` 时，也会对已在 `[workspace.dependencies]` 中的依赖强制把成员改为 `workspace = true`（强制继承）。
 
+在成员依赖行尾添加 `# hoist = false`、`# hoist = no` 或 `# hoist = skip` 可以让该依赖退出提升。此时所有成员中的这个依赖都保持不变，并在结果中列为跳过。
+
 ### `sort` — 合并重复项并按 path 和 crate 分类整理依赖表
 
 先把根 `[workspace.dependencies]` 中的重复条目合并为一条。重复 key 属于非法 TOML，因此该修复在排序前进行，且不受表大小限制。`features` 按首次出现顺序取并集；兼容的版本要求会合并（例如 `1` 与 `1.2` 合并为 `1.2`）；`path`、`git`、`package` 等来源字段必须一致。版本或来源冲突时中止整个流程，不写入任何文件。重复项上方和行尾的注释都会保留，`# category = ...` 仍留在合并后的行尾以继续决定分类。
