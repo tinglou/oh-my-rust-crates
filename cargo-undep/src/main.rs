@@ -337,6 +337,7 @@ fn print_hoist_plan(plan: &hoist::HoistPlan) {
                 hoist::ConflictType::GitConflict => "[git conflict] ",
                 hoist::ConflictType::SourceTypeConflict => "[source type conflict] ",
                 hoist::ConflictType::PartialVersion => "[partial version] ",
+                hoist::ConflictType::HoistDisabled => "[hoist disabled] ",
             };
             println!("  - {}{}: {}", category, dependency.name, dependency.reason);
             for info in &dependency.manifests {

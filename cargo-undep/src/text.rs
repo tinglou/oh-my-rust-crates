@@ -61,6 +61,44 @@ pub(crate) fn has_category_comment(comment: &str) -> bool {
     category_from_comment(comment).is_some()
 }
 
+/// Returns `true` when a dependency's trailing comment opts out of hoisting.
+///
+/// The recognized annotations are `# hoist = false`, `# hoist = no`, and
+/// `# hoist = skip`, matched case-insensitively. They are intentionally strict
+/// so that prose comments do not disable hoisting by accident.
+pub(crate) fn hoist_disabled_from_comment(comment: &str) -> bool {
+    for line in comment.lines() {
+        let Some((_, comment)) = line.split_once('#') else {
+            continue;
+        };
+        let comment = comment.trim();
+        let Some((key, value)) = comment.split_once('=') else {
+            continue;
+        };
+        if !key.trim().eq_ignore_ascii_case("hoist") {
+            continue;
+        }
+
+        let value = value
+            .trim()
+            .split(|character: char| {
+                character.is_whitespace() || character == ',' || character == ';'
+            })
+            .next()
+            .unwrap_or_default()
+            .trim_matches(['"', '\'', ',', ';']);
+
+        if value.eq_ignore_ascii_case("false")
+            || value.eq_ignore_ascii_case("no")
+            || value.eq_ignore_ascii_case("skip")
+        {
+            return true;
+        }
+    }
+
+    false
+}
+
 /// Normalize a category name to the part before `::`.
 pub(crate) fn normalize_category(category: &str) -> Option<String> {
     let category = category.split("::").next().unwrap_or(category).trim();
@@ -103,6 +141,28 @@ mod tests {
         assert!(has_category_comment(" # category = encoding"));
         assert!(!has_category_comment(" # categorize = encoding"));
         assert!(!has_category_comment(" # ordinary comment"));
+    }
+
+    #[test]
+    fn detects_hoist_opt_out_annotations() {
+        assert!(hoist_disabled_from_comment(" # hoist = false\n"));
+        assert!(hoist_disabled_from_comment(" # hoist = no\n"));
+        assert!(hoist_disabled_from_comment(" # hoist = skip\n"));
+        assert!(hoist_disabled_from_comment(" # HOIST = FALSE\n"));
+        assert!(hoist_disabled_from_comment(" # hoist=false, keep local\n"));
+        assert!(hoist_disabled_from_comment(
+            " # hoist = \"skip\"; see docs\n"
+        ));
+    }
+
+    #[test]
+    fn ignores_non_opt_out_hoist_comments() {
+        assert!(!hoist_disabled_from_comment(" # hoist = true\n"));
+        assert!(!hoist_disabled_from_comment(" # hoist = yes\n"));
+        assert!(!hoist_disabled_from_comment(" # hoist false\n"));
+        assert!(!hoist_disabled_from_comment(" # no hoist = false\n"));
+        assert!(!hoist_disabled_from_comment(" # hoisting is disabled\n"));
+        assert!(!hoist_disabled_from_comment(" # ordinary comment\n"));
     }
 
     #[test]
