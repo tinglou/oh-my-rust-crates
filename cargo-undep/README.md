@@ -14,7 +14,7 @@ Scans every workspace member for `workspace = true` inheritance. A workspace dep
 
 Finds dependencies that can safely be declared once in `[workspace.dependencies]` and inherited by their member crates. Moves only the source (`version`, `path`, `git`) to the workspace level; member-level attributes (`features`, `optional`, `default-features`) stay in the member crate. With `--fix`, also enforces inheritance for dependencies already declared in `[workspace.dependencies]`.
 
-Add a trailing comment `# hoist = false`, `# hoist = no`, or `# hoist = skip` to a member dependency to opt it out. The dependency is then left untouched in every member and reported as skipped. Annotations can be combined with `category`, separated by commas or semicolons, in any order, for example `# hoist = false, category = parsing`.
+Add a trailing comment `# hoist = false`, `# hoist = no`, or `# hoist = skip` to a member dependency to opt it out. The dependency is then left untouched in every member and reported as skipped. Annotations can be combined with `category`, separated by commas or semicolons, in any order, for example `# hoist = false, category = parsing`. Dependencies skipped only because of this opt-out are hidden by default; use `--verbose` to list them. Dependencies skipped for any other reason are always shown.
 
 ### `sort` — Merge duplicates and group dependency tables by path and category
 
@@ -62,7 +62,7 @@ cargo undep sort --fix
 ## Command line options
 
 ```bash
-cargo undep [clean|hoist|sort] [--fix] [--build] [--allow-dirty] [--manifest-path PATH]
+cargo undep [clean|hoist|sort] [--fix] [--build] [--allow-dirty] [--manifest-path PATH] [--verbose]
 ```
 
 | Option | Description |
@@ -74,6 +74,7 @@ cargo undep [clean|hoist|sort] [--fix] [--build] [--allow-dirty] [--manifest-pat
 | `--build` | After `--fix` with changes, run `cargo build --all-targets` to verify |
 | `--allow-dirty` | Allow `--fix` when the git work tree is dirty or git is unavailable |
 | `--manifest-path PATH` | Path to the workspace root `Cargo.toml` |
+| `--verbose` | Show dependencies skipped only because they opted out of hoisting |
 | `-h`, `--help` | Print help |
 | `-V`, `--version` | Print version |
 

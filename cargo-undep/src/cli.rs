@@ -38,6 +38,9 @@ pub struct Args {
     /// Allow --fix with uncommitted git changes or no git
     #[arg(long, global = true)]
     pub allow_dirty: bool,
+    /// Show detailed skip reasons, including hoist opt-out comments
+    #[arg(long, global = true)]
+    pub verbose: bool,
     /// Path to the workspace root Cargo.toml
     #[arg(long, global = true, value_name = "PATH")]
     pub manifest_path: Option<PathBuf>,
@@ -127,6 +130,13 @@ mod tests {
     #[test]
     fn rejects_fix_without_command() {
         assert!(parse(&["--fix"]).is_err());
+    }
+
+    #[test]
+    fn parses_verbose() {
+        let args = parse(&["hoist", "--verbose"]).unwrap();
+        assert_eq!(args.mode, Some(Mode::Hoist));
+        assert!(args.verbose);
     }
 
     #[test]

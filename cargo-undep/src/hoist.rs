@@ -39,6 +39,17 @@ impl HoistPlan {
     pub fn is_empty(&self) -> bool {
         self.changes.is_empty()
     }
+
+    /// Skipped dependencies that should be listed for the given verbosity.
+    ///
+    /// A dependency skipped only because a member opted out of hoisting is
+    /// hidden by default and shown with `--verbose`. Any other skip reason is
+    /// always listed.
+    pub fn reported_skipped(&self, verbose: bool) -> impl Iterator<Item = &SkippedDependency> {
+        self.skipped.iter().filter(move |dependency| {
+            verbose || dependency.conflict_type != ConflictType::HoistDisabled
+        })
+    }
 }
 
 /// A dependency that can be hoisted to `[workspace.dependencies]`.
@@ -268,7 +279,10 @@ pub fn plan_scoped(workspace: &Workspace, scope: Option<&Path>) -> Result<HoistP
         .collect();
 
     let mut groups: BTreeMap<String, Result<Group, Conflict>> = BTreeMap::new();
+    // Real conflicts keep their reason visible; opt-outs are tracked separately
+    // so another member's conflict still takes precedence in the report.
     let mut skipped: BTreeMap<String, Conflict> = BTreeMap::new();
+    let mut disabled: BTreeMap<String, Conflict> = BTreeMap::new();
     // Tracks per-manifest details for skipped dependencies so conflict output
     // can show which `Cargo.toml` contributed which value.
     let mut skipped_details: BTreeMap<String, Vec<(PathBuf, String)>> = BTreeMap::new();
@@ -313,11 +327,20 @@ pub fn plan_scoped(workspace: &Workspace, scope: Option<&Path>) -> Result<HoistP
                 }
                 ParseResult::Inherited => {}
                 ParseResult::Skip(conflict) => {
+                    let detail = if conflict.conflict_type == ConflictType::HoistDisabled {
+                        String::new()
+                    } else {
+                        conflict.reason.clone()
+                    };
                     skipped_details
                         .entry(name.to_string())
                         .or_default()
-                        .push((manifest.clone(), conflict.reason.clone()));
-                    skipped.entry(name.to_string()).or_insert(conflict);
+                        .push((manifest.clone(), detail));
+                    if conflict.conflict_type == ConflictType::HoistDisabled {
+                        disabled.entry(name.to_string()).or_insert(conflict);
+                    } else {
+                        skipped.entry(name.to_string()).or_insert(conflict);
+                    }
                 }
             },
         );
@@ -329,26 +352,31 @@ pub fn plan_scoped(workspace: &Workspace, scope: Option<&Path>) -> Result<HoistP
         if skipped.contains_key(&name) {
             continue;
         }
+        let disabled = disabled.contains_key(&name);
+
         if root_names.contains(&name) {
             match group {
-                Ok(group) => enforced_groups.push(group),
+                Ok(group) if !disabled => enforced_groups.push(group),
+                Ok(_) => {}
                 Err(conflict) => {
-                    skipped.entry(name).or_insert(conflict);
+                    skipped.insert(name, conflict);
                 }
             }
         } else {
             match group {
+                Ok(_) if disabled => {}
                 Ok(group) if group.default_features_conflict => {
-                    skipped.entry(name).or_insert_with(|| {
+                    skipped.insert(
+                        name,
                         Conflict::new(
                             ConflictType::DefaultFeaturesConflict,
                             "mixed default-features",
-                        )
-                    });
+                        ),
+                    );
                 }
                 Ok(group) => hoisted_groups.push(group),
                 Err(conflict) => {
-                    skipped.entry(name).or_insert(conflict);
+                    skipped.insert(name, conflict);
                 }
             }
         }
@@ -462,6 +490,10 @@ pub fn plan_scoped(workspace: &Workspace, scope: Option<&Path>) -> Result<HoistP
                 .collect(),
         })
         .collect();
+
+    for (name, conflict) in disabled {
+        skipped.entry(name).or_insert(conflict);
+    }
 
     let skipped: Vec<SkippedDependency> = skipped
         .into_iter()
@@ -1343,6 +1375,8 @@ tracing = "0.1" # hoist = true
             .map(|dependency| dependency.name.as_str())
             .collect();
         assert_eq!(skipped, ["anyhow", "serde", "thiserror"]);
+        assert_eq!(plan.reported_skipped(false).count(), 0);
+        assert_eq!(plan.reported_skipped(true).count(), 3);
         assert!(
             plan.skipped
                 .iter()
@@ -1366,6 +1400,39 @@ tracing = "0.1" # hoist = true
                 .replace('\\', "/")
                 .ends_with("b/Cargo.toml")
         }));
+    }
+
+    #[test]
+    fn reports_real_conflicts_even_when_a_member_opts_out() {
+        let root = temp_dir("hoist-opt-out-conflict");
+        write(
+            &root.join("Cargo.toml"),
+            "[workspace]\nmembers = [\"a\", \"b\", \"c\"]\n\n[workspace.dependencies]\n",
+        );
+        write(
+            &root.join("a/Cargo.toml"),
+            "[package]\nname = \"a\"\nversion = \"0.1.0\"\n\n[dependencies]\nserde = \"1\" # hoist = false\n",
+        );
+        write(
+            &root.join("b/Cargo.toml"),
+            "[package]\nname = \"b\"\nversion = \"0.1.0\"\n\n[dependencies]\nserde = \"1\"\n",
+        );
+        write(
+            &root.join("c/Cargo.toml"),
+            "[package]\nname = \"c\"\nversion = \"0.1.0\"\n\n[dependencies]\nserde = \"2\"\n",
+        );
+
+        let workspace = workspace(&root);
+        let plan = plan(&workspace).unwrap();
+
+        assert!(plan.hoisted.is_empty());
+        assert!(plan.changes.is_empty());
+        assert_eq!(plan.skipped.len(), 1);
+        assert_eq!(plan.skipped[0].name, "serde");
+        assert_eq!(plan.skipped[0].conflict_type, ConflictType::VersionConflict);
+        assert!(plan.skipped[0].reason.contains("incompatible version"));
+        assert_eq!(plan.reported_skipped(false).count(), 1);
+        assert_eq!(plan.reported_skipped(true).count(), 1);
     }
 
     #[test]
