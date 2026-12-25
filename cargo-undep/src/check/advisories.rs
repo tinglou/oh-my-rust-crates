@@ -4,15 +4,15 @@ use std::collections::HashSet;
 use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
-use chrono::{DateTime, Utc};
 use flate2::read::GzDecoder;
 use rustsec::Lockfile;
 use rustsec::advisory::Informational;
 use rustsec::database::{Database, Query};
 
 use super::model::{AdvisoryDbStatus, SecurityFinding, SecurityKind};
+use super::time::unix_seconds;
 
 const ADVISORY_DB_URLS: &[&str] = &[
     "https://github.com/RustSec/advisory-db/archive/refs/heads/main.tar.gz",
@@ -35,7 +35,7 @@ pub fn check_advisories(
     cache_dir: &Path,
     lockfile: &Lockfile,
     offline: bool,
-    now: DateTime<Utc>,
+    now: SystemTime,
     direct_names: &HashSet<String>,
     cache_ttl_secs: i64,
 ) -> AdvisoryCheck {
@@ -70,7 +70,7 @@ pub fn check_advisories(
 fn ensure_database(
     cache_dir: &Path,
     offline: bool,
-    now: DateTime<Utc>,
+    now: SystemTime,
     cache_ttl_secs: i64,
 ) -> Result<(PathBuf, bool, Option<String>), String> {
     let db_dir = cache_dir.join("advisory-db");
@@ -108,22 +108,22 @@ fn is_valid_db_dir(db_dir: &Path) -> bool {
 }
 
 /// Age in seconds of a valid cached advisory database, when it has a marker.
-pub fn cached_database_age_secs(cache_dir: &Path, now: DateTime<Utc>) -> Option<i64> {
+pub fn cached_database_age_secs(cache_dir: &Path, now: SystemTime) -> Option<i64> {
     let db_dir = cache_dir.join("advisory-db");
     if !is_valid_db_dir(&db_dir) {
         return None;
     }
     let text = fs::read_to_string(db_dir.join(FETCHED_MARKER)).ok()?;
     let timestamp = text.trim().parse::<i64>().ok()?;
-    let age = now.timestamp().checked_sub(timestamp)?;
+    let age = unix_seconds(now)?.checked_sub(timestamp)?;
     (age >= 0).then_some(age)
 }
 
-fn marker_is_fresh(cache_dir: &Path, now: DateTime<Utc>, cache_ttl_secs: i64) -> bool {
+fn marker_is_fresh(cache_dir: &Path, now: SystemTime, cache_ttl_secs: i64) -> bool {
     cached_database_age_secs(cache_dir, now).is_some_and(|age| age <= cache_ttl_secs)
 }
 
-fn download_and_extract(cache_dir: &Path, db_dir: &Path, now: DateTime<Utc>) -> Result<(), String> {
+fn download_and_extract(cache_dir: &Path, db_dir: &Path, now: SystemTime) -> Result<(), String> {
     let bytes = download_archive()?;
     let temp_dir = cache_dir.join(format!(".advisory-db-tmp-{}", std::process::id()));
     if temp_dir.exists() {
@@ -150,23 +150,30 @@ fn download_and_extract(cache_dir: &Path, db_dir: &Path, now: DateTime<Utc>) -> 
     }
     fs::rename(&temp_dir, db_dir)
         .map_err(|error| format!("failed to move advisory database into cache: {error}"))?;
-    let _ = fs::write(db_dir.join(FETCHED_MARKER), now.timestamp().to_string());
+    if let Some(seconds) = unix_seconds(now) {
+        let _ = fs::write(db_dir.join(FETCHED_MARKER), seconds.to_string());
+    }
     Ok(())
 }
 
 fn download_archive() -> Result<Vec<u8>, String> {
-    let agent = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(10))
-        .timeout(Duration::from_secs(120))
+    let config = ureq::Agent::config_builder()
+        .timeout_connect(Some(Duration::from_secs(10)))
+        .timeout_global(Some(Duration::from_secs(120)))
         .user_agent(concat!("cargo-undep/", env!("CARGO_PKG_VERSION")))
         .build();
+    let agent: ureq::Agent = config.into();
 
     let mut errors = Vec::new();
     for url in ADVISORY_DB_URLS {
-        match agent.get(url).call() {
-            Ok(response) => {
+        match agent.get(*url).call() {
+            Ok(mut response) => {
                 let mut bytes = Vec::new();
-                let mut reader = response.into_reader().take(MAX_DOWNLOAD_BYTES + 1);
+                let mut reader = response
+                    .body_mut()
+                    .with_config()
+                    .limit(MAX_DOWNLOAD_BYTES + 1)
+                    .reader();
                 if let Err(error) = reader.read_to_end(&mut bytes) {
                     errors.push(format!("{url}: failed to read response: {error}"));
                     continue;
@@ -398,7 +405,7 @@ Unsound API.
         let cache_dir = temp_dir("match");
         fixture_db(&cache_dir);
         let lock = lockfile(&[("demo", "1.0.0"), ("other", "1.5.0")]);
-        let now = Utc::now();
+        let now = SystemTime::now();
         let direct: HashSet<String> = ["demo".to_string()].into_iter().collect();
         let check = check_advisories(&cache_dir, &lock, true, now, &direct, 24 * 60 * 60);
 
@@ -440,7 +447,7 @@ Unsound API.
             &cache_dir,
             &lock,
             true,
-            Utc::now(),
+            SystemTime::now(),
             &HashSet::new(),
             24 * 60 * 60,
         );

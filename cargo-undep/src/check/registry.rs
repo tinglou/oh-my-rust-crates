@@ -7,11 +7,11 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
 use semver::Version;
 use serde::Deserialize;
 
 use super::model::{CrateInfo, MetadataResult, VersionInfo};
+use super::time::parse_rfc3339;
 
 const CRATES_IO_API: &str = "https://crates.io/api/v1/crates";
 const DEFAULT_CACHE_TTL: Duration = Duration::from_secs(24 * 60 * 60);
@@ -54,11 +54,12 @@ pub struct RegistryClient {
 impl RegistryClient {
     /// Create a client that stores metadata under `cache_dir/crates`.
     pub fn new(cache_dir: PathBuf, offline: bool) -> Self {
-        let agent = ureq::AgentBuilder::new()
-            .timeout_connect(Duration::from_secs(10))
-            .timeout(Duration::from_secs(30))
+        let config = ureq::Agent::config_builder()
+            .timeout_connect(Some(Duration::from_secs(10)))
+            .timeout_global(Some(Duration::from_secs(30)))
             .user_agent(concat!("cargo-undep/", env!("CARGO_PKG_VERSION")))
             .build();
+        let agent: ureq::Agent = config.into();
         Self {
             cache_dir,
             offline,
@@ -116,15 +117,16 @@ impl RegistryClient {
     fn fetch_remote(&self, name: &str) -> Result<(MetadataResult, Option<String>), String> {
         let url = format!("{CRATES_IO_API}/{name}");
         match self.agent.get(&url).call() {
-            Ok(response) => {
+            Ok(mut response) => {
                 let body = response
-                    .into_string()
+                    .body_mut()
+                    .read_to_string()
                     .map_err(|error| format!("failed to read response: {error}"))?;
                 let parsed: ApiCrate = serde_json::from_str(&body)
                     .map_err(|error| format!("invalid metadata: {error}"))?;
                 Ok((MetadataResult::Found(parsed.into_info()), Some(body)))
             }
-            Err(ureq::Error::Status(404, _)) => Ok((MetadataResult::NotFound, None)),
+            Err(ureq::Error::StatusCode(404)) => Ok((MetadataResult::NotFound, None)),
             Err(error) => Err(format!("request failed: {error}")),
         }
     }
@@ -232,8 +234,7 @@ impl ApiCrate {
                 let created_at = version
                     .created_at
                     .as_deref()
-                    .and_then(|text| DateTime::parse_from_rfc3339(text).ok())
-                    .map(|date| date.with_timezone(&Utc));
+                    .and_then(parse_rfc3339);
                 Some(VersionInfo {
                     version: parsed,
                     created_at,

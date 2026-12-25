@@ -1,10 +1,12 @@
 //! Semver classification, staleness, yanked-version, and MSRV checks.
 
-use chrono::{DateTime, Utc};
+use std::time::SystemTime;
+
 use semver::{Version, VersionReq};
 
 use super::manifest::parse_rust_version;
 use super::model::{CrateInfo, DependencyRow, MsrvIssue, UpdateStatus, VersionInfo};
+use super::time::elapsed_secs;
 
 /// Result of comparing a locked version with the published versions of a crate.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -135,8 +137,8 @@ pub fn analyze_update(
 /// (dependency cooldown) concept and the corresponding CLI option.
 pub const DEFAULT_MIN_PUBLISH_AGE_DAYS: u64 = 3;
 
-fn age_days(created_at: Option<DateTime<Utc>>, now: DateTime<Utc>) -> Option<i64> {
-    created_at.map(|created| (now - created).num_days().max(0))
+fn age_days(created_at: Option<SystemTime>, now: SystemTime) -> Option<i64> {
+    created_at.map(|created| elapsed_secs(now, created) / 86_400)
 }
 
 /// Whether a published version is younger than `min_publish_age_secs`, and
@@ -144,7 +146,7 @@ fn age_days(created_at: Option<DateTime<Utc>>, now: DateTime<Utc>) -> Option<i64
 /// times are never ignored.
 pub(crate) fn is_within_min_publish_age(
     version: &VersionInfo,
-    now: DateTime<Utc>,
+    now: SystemTime,
     min_publish_age_secs: i64,
 ) -> bool {
     if min_publish_age_secs <= 0 {
@@ -152,7 +154,7 @@ pub(crate) fn is_within_min_publish_age(
     }
     version
         .created_at
-        .is_some_and(|created| (now - created).num_seconds().max(0) < min_publish_age_secs)
+        .is_some_and(|created| elapsed_secs(now, created) < min_publish_age_secs)
 }
 
 /// Drop versions newer than the locked version that are younger than the
@@ -161,7 +163,7 @@ pub(crate) fn is_within_min_publish_age(
 fn filter_recent_versions(
     info: &CrateInfo,
     current: &Version,
-    now: DateTime<Utc>,
+    now: SystemTime,
     min_publish_age_secs: i64,
 ) -> CrateInfo {
     if min_publish_age_secs <= 0 {
@@ -193,7 +195,7 @@ pub struct DependencyRequest<'a> {
     /// Registry metadata for the crate.
     pub info: &'a CrateInfo,
     /// Current time used for age and staleness checks.
-    pub now: DateTime<Utc>,
+    pub now: SystemTime,
     /// Number of days after which a release is considered stale.
     pub stale_days: u64,
     /// Ignore updates published fewer than this many seconds ago.
@@ -361,12 +363,15 @@ pub fn build_dependency_row(request: DependencyRequest<'_>) -> DependencyRow {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
+
+    fn utc(text: &str) -> SystemTime {
+        crate::check::time::parse_rfc3339(text).unwrap()
+    }
 
     fn version(
         text: &str,
         yanked: bool,
-        created: Option<DateTime<Utc>>,
+        created: Option<SystemTime>,
         license: Option<&str>,
         rust: Option<&str>,
     ) -> VersionInfo {
@@ -480,9 +485,9 @@ mod tests {
 
     #[test]
     fn computes_age_staleness_and_msrv() {
-        let now = Utc.with_ymd_and_hms(2026, 12, 25, 0, 0, 0).unwrap();
-        let old = Utc.with_ymd_and_hms(2024, 1, 1, 0, 0, 0).unwrap();
-        let recent = Utc.with_ymd_and_hms(2026, 12, 1, 0, 0, 0).unwrap();
+        let now = utc("2026-12-25T00:00:00Z");
+        let old = utc("2024-01-01T00:00:00Z");
+        let recent = utc("2026-12-01T00:00:00Z");
         let crate_info = info(vec![
             version("1.0.0", false, Some(old), Some("MIT"), Some("1.80")),
             version("1.2.0", false, Some(recent), Some("MIT"), Some("1.90")),
@@ -535,9 +540,9 @@ mod tests {
 
     #[test]
     fn ignores_fresh_update_targets_and_all_their_hints() {
-        let now = Utc.with_ymd_and_hms(2026, 12, 25, 0, 0, 0).unwrap();
-        let old = Utc.with_ymd_and_hms(2024, 1, 1, 0, 0, 0).unwrap();
-        let recent = Utc.with_ymd_and_hms(2026, 12, 1, 0, 0, 0).unwrap();
+        let now = utc("2026-12-25T00:00:00Z");
+        let old = utc("2024-01-01T00:00:00Z");
+        let recent = utc("2026-12-01T00:00:00Z");
         let fresh = now;
         let project_msrv = Version::new(1, 75, 0);
 
@@ -591,10 +596,10 @@ mod tests {
 
     #[test]
     fn min_publish_age_is_configurable_and_strict() {
-        let now = Utc.with_ymd_and_hms(2026, 12, 25, 0, 0, 0).unwrap();
-        let old = Utc.with_ymd_and_hms(2024, 1, 1, 0, 0, 0).unwrap();
-        let two_days = Utc.with_ymd_and_hms(2026, 12, 23, 0, 0, 0).unwrap();
-        let three_days = Utc.with_ymd_and_hms(2026, 12, 22, 0, 0, 0).unwrap();
+        let now = utc("2026-12-25T00:00:00Z");
+        let old = utc("2024-01-01T00:00:00Z");
+        let two_days = utc("2026-12-23T00:00:00Z");
+        let three_days = utc("2026-12-22T00:00:00Z");
         let crate_info = info(vec![
             version("1.0.0", false, Some(old), Some("MIT"), None),
             version("1.1.0", false, Some(two_days), Some("MIT"), None),
@@ -641,8 +646,8 @@ mod tests {
 
     #[test]
     fn aligns_staleness_threshold_strictly() {
-        let now = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
-        let exactly_365 = Utc.with_ymd_and_hms(2025, 1, 1, 0, 0, 0).unwrap();
+        let now = utc("2026-01-01T00:00:00Z");
+        let exactly_365 = utc("2025-01-01T00:00:00Z");
         let crate_info = info(vec![version("1.0.0", false, Some(exactly_365), None, None)]);
         let row = build_dependency_row(DependencyRequest {
             name: "demo",
