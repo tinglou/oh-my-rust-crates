@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-查找并清理 Cargo 工作区 `[workspace.dependencies]` 中未被引用的依赖，并将成员 crate 中可安全共享的依赖来源提升到 `[workspace.dependencies]`。
+查找并清理 Cargo 工作区 `[workspace.dependencies]` 中未被引用的依赖，将成员 crate 中可安全共享的依赖来源提升到 `[workspace.dependencies]`，合并并排序依赖表，以及对依赖健康状态执行只读检查（更新、过期、MSRV、RUSTSEC 安全公告和许可证）。
 
 ## 主要功能
 
@@ -21,6 +21,16 @@
 先把根 `[workspace.dependencies]` 中的重复条目合并为一条。重复 key 属于非法 TOML，因此该修复在排序前进行，且不受表大小限制。`features` 按首次出现顺序取并集；兼容的版本要求会合并（例如 `1` 与 `1.2` 合并为 `1.2`）；`path`、`git`、`package` 等来源字段必须一致。版本或来源冲突时中止整个流程，不写入任何文件。重复项上方和行尾的注释都会保留，`# category = ...` 仍留在合并后的行尾以继续决定分类。
 
 合并后，当 `[workspace.dependencies]` 或成员 crate 的 `[dependencies]` 依赖数不少于 10 个时，对这些表进行分类排序。依赖数少于 10 个的成员表和 `[target.'cfg(unix)'.dependencies]` 等条件依赖表本身不会排序，但其中依赖行尾的 `# category = ...` 注释仍会用于确定 `[workspace.dependencies]` 中同名依赖的分类，并复制到 workspace 条目上（workspace 已有分类注释时保留原注释）。path 依赖排在第一组；其他依赖按 crate 的第一个 category 分组；没有 category 的依赖放入最后的 `misc` 组。如果依赖行尾注释指定了 `# category = ...`，则该类别优先级最高。每组前增加注释行，组内按名称排序。依赖正上方连续的多行注释以及依赖行尾注释会随该依赖一起移动。成员 `[dependencies]` 和根包 `[dependencies]` 只排序，不去重。
+
+### `check` — 只读依赖健康检查
+
+报告过期的直接依赖、发布年龄与长期未更新情况、MSRV 兼容性、覆盖 `Cargo.lock` 依赖图的 RUSTSEC 安全公告、许可证发现与许可证变化，以及 MVP 通知（锁定的当前版本被 yanked、不支持的来源（git、自定义 registry）和缺少元数据）。path 来源的 crate 会被完全忽略（它们是本地/工作区包，而不是 registry 依赖）。`check` 不会写入 `Cargo.toml` 或 `Cargo.lock`；只有工作区无法读取、`Cargo.lock` 缺失或无效、参数错误等致命错误才返回非零退出码。发现安全公告、受限许可证、过期版本或数据不可用等问题会照常报告，并且仍以成功状态退出。
+
+默认只为直接依赖生成更新行；加上 `--all` 后传递依赖的更新信息也会纳入报告。安全公告、yanked 版本和许可证检查始终覆盖 `Cargo.lock` 中的全部非 path 包。元数据从 crates.io 获取并缓存到本地缓存目录（可用 `CARGO_UNDEP_CACHE_DIR` 覆盖）。抓取前 `check` 会检查本地缓存：当公告数据库和 `Cargo.lock` 中每个 registry 包的元数据都已存在，且最旧缓存条目的年龄小于 `--cache-max-age` 天（默认 `7`）时，会自动切换到 offline 模式，跳过全部网络请求，并输出 `Data: cached N days ago; auto offline (< N days)`（不足 1 天时为 `less than 1 day ago`）。使用 `--cache-max-age 0` 可禁用自动 offline，或使用 `--offline` 强制 offline（即使缓存缺失或过期也直接报告缺失数据为 skipped/unavailable）。需要联网抓取时（例如首次运行且缓存为空），`check` 会在抓取 crates.io 元数据和 RUSTSEC 公告数据库前向 stderr 输出等待提示，避免控制台看起来像卡住。
+
+### 紧凑表格输出（`--table`）
+
+`--table` 会把无命令的报告和 `check` 输出切换为紧凑的 `comfy-table` 表格：仅表头下方一条分隔线，没有竖线和外框，单元格使用单空格 padding。`check` 表格只保留 `Crate`、`Version`、`Warning` 三列，同一 crate/version 的所有发现与状态信息都会整合进 `Warning` 单元格。文本模式与表格模式报告相同的 crate、发现、状态与详情，只是表现形式不同。发布不足 `--min-publish-age` 天的版本（对应 Cargo 1.100 的 `registry.global-min-publish-age` 冷却机制；命令行选项会覆盖 Cargo 配置，未配置时回退到 `3`）会被忽略，不作为更新目标，也不会产生版本/年龄提示、breaking 备注、MSRV 发现或许可证变更；`--min-publish-age 0`（或 Cargo 配置 `"0"`）可禁用该过滤。当锁定版本与最新版本相同时，只有该发布已过期（超过 `--stale-days`）才报告依赖；新鲜且已是最新的依赖在两种格式中都会被省略。如果只有更新的 prerelease，则忽略该 prerelease 更新（不报告依赖告警或通知）。其他分类的发现（安全公告、许可证、MSRV、跳过数据）仍会出现在报告中；如果没有任何剩余行，表格会输出 `OK: no findings`。对于直接依赖，版本显示为 `locked/requirement`（例如 `0.1.17/0.1`）；如果 requirement 与锁定版本精确相等（带或不带前导 `=`），则只显示 `0.1.17`。详情中不再重复 `requirement: ...`。无命令表格包含 `Kind`、`Dependency`、`Source`、`Declarations`、`Details` 列，行类别为 `UNUSED`、`HOISTABLE`、`ENFORCED`、`SKIPPED` 或 `OK`。仅当 stdout 是终端且 `NO_COLOR` 未设置或为空时启用颜色；每个状态都保留文字标签，颜色不是唯一的信息载体。
 
 ## 安装
 
@@ -57,12 +67,24 @@ cargo undep sort
 
 # 合并重复的工作区依赖并对依赖表分类排序
 cargo undep sort --fix
+
+# 只读依赖健康检查
+cargo undep check
+
+# 包含传递依赖更新并离线检查
+cargo undep check --all --offline
+
+# 无命令概览和 check 报告的紧凑彩色表格
+cargo undep --table
+cargo undep check --table
 ```
 
 ## 命令行参数
 
 ```bash
-cargo undep [clean|hoist|sort] [--fix] [--build] [--allow-dirty] [--manifest-path PATH] [--verbose]
+cargo undep [OPTIONS] [COMMAND]
+cargo undep [clean|hoist|sort] [--fix] [--build] [--allow-dirty]
+cargo undep check [--offline] [--all] [--stale-days DAYS] [--min-publish-age DAYS] [--cache-max-age DAYS]
 ```
 
 | 参数 | 说明 |
@@ -70,15 +92,22 @@ cargo undep [clean|hoist|sort] [--fix] [--build] [--allow-dirty] [--manifest-pat
 | `clean` | 检测或删除无用的 `[workspace.dependencies]` |
 | `hoist` | 检测或将成员 crate 中可共享的依赖来源提升到 `[workspace.dependencies]` |
 | `sort` | 合并重复的 `[workspace.dependencies]`，再按 path 和 category 检测或排序依赖表 |
-| `--fix` | 对选定的命令应用修改 |
+| `check` | 只读报告更新、过期、MSRV、RUSTSEC 安全公告和许可证 |
+| `--fix` | 对 `clean`、`hoist` 或 `sort` 应用修改 |
 | `--build` | 在 `--fix` 有文件修改后，运行 `cargo build --all-targets` 验证 |
-| `--allow-dirty` | 允许在 git 工作区有未提交修改或 git 不可用时执行 `--fix` |
+| `--allow-dirty` | 允许在 git 工作区有未提交修改或 git 不可用时执行 `--fix`（用于 `clean`、`hoist`、`sort`） |
+| `--offline` | 用于 `check`：只使用缓存的 crates.io 元数据和公告数据库，不联网 |
+| `--all` | 用于 `check`：将传递依赖更新信息纳入报告 |
+| `--stale-days DAYS` | 用于 `check`：将早于该天数的发布标记为过期（默认 `365`） |
+| `--min-publish-age DAYS` | 用于 `check`：忽略发布不足该天数的更新（命名对应 Cargo 1.100 的 `min-publish-age`；`0` 禁用）。未指定时读取 Cargo 的 `registries.crates-io.min-publish-age` 或 `registry.global-min-publish-age` 以及环境变量，未配置则回退到 `3`；完整优先级见[发布年龄、长期无新版本与 MSRV](#发布年龄长期无新版本与-msrv) |
+| `--cache-max-age DAYS` | 用于 `check`：当完整本地缓存的最旧条目小于该天数时自动使用 offline 模式且不联网（默认 `7`；`0` 禁用自动 offline） |
 | `--manifest-path PATH` | 指定工作区根 `Cargo.toml` |
-| `--verbose` | 显示仅因退出 hoist 而跳过的依赖 |
+| `--verbose` | 显示仅因退出 hoist 而跳过的依赖，以及 check 的额外细节（版本要求、声明成员） |
+| `--table` | 将无命令概览和 `check` 报告渲染为紧凑彩色表格 |
 | `-h`, `--help` | 打印帮助 |
 | `-V`, `--version` | 打印版本 |
 
-不指定命令时，工具同时报告无用的工作区依赖和可提升的成员依赖。`--fix` 必须配合 `clean`、`hoist` 或 `sort` 使用。在非工作区根目录运行 `hoist` 时，只处理当前目录下的 crate。
+不指定命令时，工具同时报告无用的工作区依赖和可提升的成员依赖。`--fix`、`--build`、`--allow-dirty` 由 `clean`、`hoist`、`sort` 接受；`check` 是只读命令，不接受这些参数。在非工作区根目录运行 `hoist` 时，只处理当前目录下的 crate。
 
 ## 用法示例
 
@@ -171,6 +200,59 @@ Cargo.toml files to update (2):
   - /path/to/member/Cargo.toml
 
 Updated 2 Cargo.toml files.
+```
+
+### 执行只读依赖检查
+
+```text
+$ cargo undep check
+Manifest: /path/to/Cargo.toml
+Mode: online; stale: 365 days; MSRV: 1.80.0; scope: direct
+Advisories: /path/to/cache/advisory-db
+Cache: /path/to/cache
+Checked 42 crates.io packages; no files modified.
+
+Security (1)
+  - [VULNERABILITY] RUSTSEC-2024-0001 demo 1.0.0 Demo vulnerability (patched: >= 1.2.0) [direct]
+
+License findings (1)
+  - [RESTRICTED] gpl-crate 1.0.0 (GPL-3.0); direct
+
+License changes (1)
+  - [RESTRICTED] demo 1.0.0 -> 2.0.0: MIT -> GPL-3.0
+
+Direct dependencies (1)
+  - demo 1.0.0/^1.0 [COMPATIBLE UPDATE]
+      locked(400 days), compatible: 1.2.0(30 days); overall: 2.0.0(10 days)
+
+Notices (1)
+  - [MSRV] demo 1.2.0: 1.90.0 > 1.75.0
+
+Skipped / unavailable (1)
+  - [METADATA] missing 1.0.0: not cached (offline)
+```
+
+加上 `--table` 后同一份报告会渲染为一张紧凑的三列表格，同一 crate/version 的告警会整合到 `Warning` 列中：
+
+```text
+$ cargo undep check --table
+...
+ Crate      Version  Warning
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ demo       1.0.0/^1.0  [VULNERABILITY] RUSTSEC-2024-0001: Demo vulnerability (patched: >= 1.2.0) [direct]; [RESTRICTED] license change to 2.0.0: MIT -> GPL-3.0; COMPATIBLE UPDATE; locked(400 days), compatible: 1.2.0(30 days); overall: 2.0.0(10 days); [MSRV] 1.90.0 > 1.75.0
+ gpl-crate  1.0.0/^1.0  [RESTRICTED] GPL-3.0; direct
+ missing    1.0.0    [METADATA] not cached (offline)
+```
+
+无命令概览同样支持 `--table`：
+
+```text
+$ cargo undep --table
+ Kind        Dependency        Source                              Declarations  Details
+────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ HOISTABLE   anyhow            version = "1.0.102"                 3             /path/to/a/Cargo.toml; /path/to/b/Cargo.toml; ...
+ UNUSED      unused-helper     -                                   -             /path/to/Cargo.toml:45
+ SKIPPED     thiserror         version conflict                    2             incompatible version requirements `2.0.18` and `1.0.26`
 ```
 
 ### 排序前后对比
@@ -309,6 +391,72 @@ unused = "1.0"
 - `default-features` 不一致 → **跳过**（Cargo 无法在不修改成员属性的情况下同时表达两种值）
 
 被跳过的依赖会列出原因，但不会阻止其他依赖被提升。
+
+### 依赖检查（check）
+
+`check` 严格只读且自包含：内嵌 `rustsec` 公告 crate/数据库加载器，抓取 crates.io 元数据并写入磁盘缓存，绝不修改 `Cargo.toml` 或 `Cargo.lock`。只有工作区 manifest 读取失败、`Cargo.lock` 缺失或无效、CLI 参数错误才返回非零退出码。任何单个依赖的问题（缓存缺失、网络不可达、公告数据库不可用、来源未知或元数据缺失）都会逐项降级为 `unknown`/`unavailable`/`skipped` 条目，检查继续进行。
+
+#### 更新分类
+
+以 `Cargo.lock` 中锁定的版本作为 semver 兼容性基线：
+
+- `UP TO DATE` — 不存在更新的、未被 yanked 的稳定版本。
+- `COMPATIBLE UPDATE` — 存在更新的 semver 兼容稳定非 yanked 版本，且当前声明的 version requirement 已允许该版本。
+- `REQUIREMENT UPDATE` — 存在更新的 semver 兼容稳定非 yanked 版本，但需要调整声明中的 requirement，Cargo 才会选择它。
+- `BREAKING UPDATE` — 只存在更新的 semver 不兼容版本。
+
+每一行同时展示 `latest compatible`（最高的稳定、非 yanked、semver 兼容版本）和 `latest overall`（包含 prerelease 的最高非 yanked 版本）。默认不把 prerelease 作为稳定更新目标；如果只有更新的 prerelease，则忽略该更新，不报告依赖告警或通知。yanked 版本不会作为目标版本；当前锁定的版本被 yanked 时会以红色的 `YANKED` 发现和状态说明单独告警。由于安全公告、yanked 版本和许可证检查始终覆盖 `Cargo.lock` 中的全部非 path 包，即使不加 `--all`，这些覆盖整个依赖图的发现也会报告。
+
+#### 发布年龄、长期无新版本与 MSRV
+
+报告展示当前锁定版本和最高非 yanked 版本从发布日至今天的天数。比锁定版本更新、但发布不足 `--min-publish-age` 的版本会被忽略，不作为更新目标，因此不会产生更新行、年龄/版本提示、备注、MSRV 发现或许可证变更。
+
+未指定 `--min-publish-age` 时，`check` 按以下优先级解析冷却期（从高到低）：
+
+1. 命令行 `--min-publish-age DAYS`（单位天；`0` 禁用过滤）。
+2. 环境变量：`CARGO_REGISTRIES_CRATES_IO_MIN_PUBLISH_AGE` 优先于 `CARGO_REGISTRY_GLOBAL_MIN_PUBLISH_AGE`，它们分别覆盖配置文件中对应的键。
+3. Cargo 配置文件：按具体键分别处理，先读取 `$CARGO_HOME/config.toml`（或 `config`），再从文件系统根目录向下逐级读取到调用目录（在目录中调用时）或工作区根目录（在工作区外调用时）的 `.cargo/config.toml` / `.cargo/config`；越靠近调用目录的配置优先级越高，同目录下 `.toml` 优先于旧式 `config`。只要任意来源设置了 `registries.crates-io.min-publish-age`，它都会覆盖 `registry.global-min-publish-age`。
+4. 默认值：`3` 天。
+
+接受 Cargo 1.100 的 `"N seconds|minutes|hours|days|weeks|months"`（单复数均可）和 `"0"` 语法，内部统一换算为秒，因此 `"12 hours"` 这类不足一天的冷却期也会生效；无效值会被忽略并继续回退到下一优先级。Windows 下 Cargo home 依次取 `CARGO_HOME`、`%USERPROFILE%\.cargo`、`$HOME/.cargo`。
+
+```toml
+# .cargo/config.toml
+[registry]
+global-min-publish-age = "7 days"
+```
+
+默认 `--stale-days 365`（或自定义值）：超过阈值的发布在文本报告中标记为 `(stale)`，在表格中显示 stale 状态；如果最新发布本身也早于阈值，会报告该 crate 已超过该天数没有新版本，并显示具体天数。两种报告格式都会精简状态与年龄信息：已过期且已是最新时标记为 `STALE`，输出 `STALE; latest: N days`；当前版本与最新版本不同时输出 `locked(N days); latest <version>(M days)`，compatible 与 overall 不同时输出 `locked(N days), compatible: <compat>(A days); overall: <overall>(M days)`。没有信息量的词（`age`、`is`、`version`）以及内部阈值措辞（`stale > N days`、`no new release for > N days`）不会重复出现。项目 MSRV 取自 `[workspace.package].rust-version`（或根 `[package].rust-version`），未声明时回退到当前工具链版本。如果当前锁定版本或可更新版本要求比项目 MSRV 更高的 `rust-version`，会报告 `MSRV` 发现/通知。
+
+#### RUSTSEC 安全公告
+
+安全公告扫描覆盖 `Cargo.lock` 中的每个非 path 包，报告 RUSTSEC 的 vulnerability、unsound、unmaintained、informational 通知，以及被 yanked 的锁定版本。公告数据从缓存的 `advisory-db` 目录加载（TTL 跟随 `--cache-max-age`；在线且缓存过期时从 RUSTSEC 公告数据库刷新）。数据库不可用时检查仍会完成，并在 `Skipped / unavailable` 中记录跳过原因。
+
+#### 许可证策略
+
+许可证检查同样覆盖 `Cargo.lock` 中的每个非 path 包。每条许可证发现都会根据该 crate 是否由工作区直接声明而标注 `direct` 或 `transitive`。策略使用硬编码的受限名单和弱 copyleft 观察名单：
+
+- 受限（红色）：强/网络 copyleft（`GPL-2.0`、`GPL-3.0`、`AGPL-3.0` 及其变体）和非商用/源码可用许可证（`PolyForm-Noncommercial-1.0.0`、`BUSL-1.1`、`Elastic-2.0`、`SSPL-1.0`）。
+- 弱 copyleft（黄色）：`LGPL-2.1`、`LGPL-3.0`、`MPL-2.0`、`EPL-2.0`、`CDDL-1.0` 及其变体。
+
+SPDX 表达式按标准优先级解析：`AND` 中任一项受限即告警（取最差项作为结果），`OR` 只要存在可接受的替代项就不告警。旧式斜杠写法（如 `MIT/Apache-2.0`）按 `OR` 处理。缺失 license 表达式、无法识别/无效的 SPDX 表达式，以及只声明 `license-file` 的包会单独列出并要求人工确认。当最新稳定版本的许可证与锁定版本不同时，只有新许可证不允许闭源商用（不是 allowed/permissive 类型）才会报告 `License changes` 条目；条目会记录新旧许可证以及新许可证是否受限。
+
+#### 来源与非目标
+
+path 依赖会被完全忽略（不报告、不列为 skipped，也不做许可证/安全公告检查）。git 和自定义 registry 依赖会列为跳过的来源通知（无法针对 crates.io 检查）；缺失元数据列为 skipped。MVP 不提供 JSON 输出、自动升级、自定义 registry 鉴权或 git 远端检查。
+
+### 颜色与表格输出
+
+分组文本报告和 `--table` 使用相同的语义颜色规则：
+
+- 红色粗体：`VULNERABILITY`、`UNSOUND`、受限许可证发现与变化，以及当前版本被 yanked。
+- 红色：许可证变为受限类型（强 copyleft 或非商用）。
+- 黄色：`UNMAINTAINED`、弱 copyleft、版本过期、breaking 更新、MSRV 问题和需人工确认的许可证发现。
+- 青色/蓝色：存在 semver 兼容更新（`COMPATIBLE UPDATE` / `REQUIREMENT UPDATE`）。
+- 绿色：已是最新（`UP TO DATE`）。
+- 灰色：跳过、不支持、未知或不可用。
+
+stdout 不是终端或 `NO_COLOR` 为非空值时自动禁用颜色；状态文字标签始终输出。`--table` 表格仅表头下方一条分隔线，无竖线、无外框，单元格使用单空格 padding。`check` 表格中同一 crate/version 的告警会合并为一行，在唯一的 `Warning` 单元格中展示，并使用其中最高严重级别的颜色。
 
 ### Git 安全策略
 
