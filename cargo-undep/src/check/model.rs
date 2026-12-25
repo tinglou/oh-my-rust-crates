@@ -1,8 +1,8 @@
 //! Data types shared by the `check` analysis and report renderers.
 
 use std::path::PathBuf;
+use std::time::SystemTime;
 
-use chrono::{DateTime, Utc};
 use semver::Version;
 
 /// Semantic color used by both the text and table reports.
@@ -97,7 +97,7 @@ pub struct VersionInfo {
     /// Published version.
     pub version: Version,
     /// Publication timestamp (`created_at`).
-    pub created_at: Option<DateTime<Utc>>,
+    pub created_at: Option<SystemTime>,
     /// Whether this version has been yanked.
     pub yanked: bool,
     /// SPDX license expression of this version.

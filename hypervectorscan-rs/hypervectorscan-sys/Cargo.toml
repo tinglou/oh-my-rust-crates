@@ -26,7 +26,7 @@ anyhow = "1"
 conan2-rs = { version = "0.1", optional = true }
 vcpkg = { version = "0.2", optional = true }
 pkg-config = { version = "0.3", optional = true }
-bindgen = "0.72.0"
+bindgen = { version = "0.73.2", default-features = false, features = ["logging", "runtime"] }
 
 [features]
 

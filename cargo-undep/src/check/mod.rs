@@ -17,14 +17,14 @@ pub mod model;
 pub mod outdated;
 pub mod registry;
 pub mod report;
+pub(crate) mod time;
 
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
-use chrono::{DateTime, Utc};
 use semver::Version;
 
 use crate::workspace::Workspace;
@@ -58,7 +58,7 @@ pub struct CheckOptions {
     /// Override the cache directory (tests).
     pub cache_dir: Option<PathBuf>,
     /// Override "now" for deterministic age tests.
-    pub now: Option<DateTime<Utc>>,
+    pub now: Option<SystemTime>,
     /// Override automatic TTY/`NO_COLOR` color detection (tests).
     pub use_color: Option<bool>,
     /// Print online waiting hints to stderr.
@@ -103,7 +103,7 @@ pub fn run(workspace: &Workspace, options: &CheckOptions) -> Result<(), String> 
 /// `Err`.
 pub fn build_report(workspace: &Workspace, options: &CheckOptions) -> Result<CheckReport, String> {
     let show_progress = options.progress;
-    let now = options.now.unwrap_or_else(Utc::now);
+    let now = options.now.unwrap_or_else(SystemTime::now);
     let manifest_info = manifest::collect(workspace)?;
     let lock_graph = lockfile::load(&workspace.root_dir)?;
     let cache_dir = options
@@ -498,7 +498,7 @@ fn cache_ttl_secs(days: u64) -> i64 {
 fn fresh_cache_snapshot(
     cache_dir: &Path,
     crate_names: &[String],
-    now: DateTime<Utc>,
+    now: SystemTime,
     max_age_secs: i64,
 ) -> Option<i64> {
     let mut oldest_age = advisories::cached_database_age_secs(cache_dir, now)?;
@@ -509,8 +509,7 @@ fn fresh_cache_snapshot(
         let path = RegistryClient::cache_file_path(cache_dir, name);
         let metadata = fs::metadata(&path).ok()?;
         let modified = metadata.modified().ok()?;
-        let modified: DateTime<Utc> = modified.into();
-        let age = (now - modified).num_seconds().max(0);
+        let age = time::elapsed_secs(now, modified);
         if age >= max_age_secs {
             return None;
         }
@@ -642,7 +641,7 @@ fn evaluate_package_license(
 fn latest_stable_target<'a>(
     info: &'a CrateInfo,
     current: &Version,
-    now: DateTime<Utc>,
+    now: SystemTime,
     min_publish_age_secs: i64,
 ) -> Option<&'a model::VersionInfo> {
     info.versions
@@ -980,7 +979,7 @@ checksum = "4444444444444444444444444444444444444444444444444444444444444444"
     }
 
     fn fixture_options(cache: &Path, all: bool) -> CheckOptions {
-        let now = chrono::TimeZone::with_ymd_and_hms(&Utc, 2026, 12, 25, 0, 0, 0).unwrap();
+        let now = time::parse_rfc3339("2026-12-25T00:00:00Z").unwrap();
         CheckOptions {
             offline: true,
             all,
@@ -1228,9 +1227,13 @@ checksum = "4444444444444444444444444444444444444444444444444444444444444444"
         assert_eq!(change.to_risk, LicenseRisk::Restricted);
     }
 
+    fn two_days_later(base: SystemTime) -> SystemTime {
+        base + Duration::from_secs(2 * 86_400)
+    }
+
     #[test]
     fn fresh_stable_release_is_ignored_for_license_changes() {
-        let now = chrono::TimeZone::with_ymd_and_hms(&Utc, 2026, 12, 25, 0, 0, 0).unwrap();
+        let now = time::parse_rfc3339("2026-12-25T00:00:00Z").unwrap();
         let mut fresh = manifest::test_version("2.0.0", Some("GPL-3.0"), None);
         fresh.created_at = Some(now);
         let current = manifest::test_version("1.0.0", Some("MIT"), None);
@@ -1253,16 +1256,16 @@ checksum = "4444444444444444444444444444444444444444444444444444444444444444"
     #[test]
     fn fresh_complete_cache_switches_to_offline_and_reports_data_age() {
         let (root, cache) = fixture_workspace("auto-offline");
-        let base = Utc::now();
+        let base = SystemTime::now();
         write(
             &cache.join("advisory-db/.cargo-undep-updated"),
-            &base.timestamp().to_string(),
+            &time::unix_seconds(base).unwrap().to_string(),
         );
         let workspace = Workspace::load(&root.join("Cargo.toml")).unwrap();
         let mut options = fixture_options(&cache, true);
         options.offline = false;
         options.cache_max_age_days = 7;
-        options.now = Some(base + chrono::Duration::days(2));
+        options.now = Some(two_days_later(base));
 
         let report = build_report(&workspace, &options).unwrap();
         assert!(report.offline);
@@ -1301,10 +1304,10 @@ checksum = "4444444444444444444444444444444444444444444444444444444444444444"
     #[test]
     fn cache_snapshot_requires_complete_and_recent_entries() {
         let (root, cache) = fixture_workspace("snapshot");
-        let base = Utc::now();
+        let base = SystemTime::now();
         write(
             &cache.join("advisory-db/.cargo-undep-updated"),
-            &base.timestamp().to_string(),
+            &time::unix_seconds(base).unwrap().to_string(),
         );
         let names = vec![
             "demo".to_string(),
@@ -1313,7 +1316,7 @@ checksum = "4444444444444444444444444444444444444444444444444444444444444444"
             "transitive".to_string(),
             "transitive-stale".to_string(),
         ];
-        let now = base + chrono::Duration::days(2);
+        let now = two_days_later(base);
         let age = fresh_cache_snapshot(&cache, &names, now, 7 * 86_400).unwrap();
         assert!(age >= 2 * 86_400 - 5, "unexpected age: {age}");
         assert!(fresh_cache_snapshot(&cache, &names, now, 86_400).is_none());
