@@ -81,11 +81,7 @@ pub(crate) fn parse_rfc3339(text: &str) -> Option<SystemTime> {
             }
             let seconds = offset_hour * 3_600 + offset_minute * 60;
             index += 6;
-            if *sign == b'-' {
-                -seconds
-            } else {
-                seconds
-            }
+            if *sign == b'-' { -seconds } else { seconds }
         }
         _ => return None,
     };
@@ -114,9 +110,7 @@ fn parse_digits(bytes: &[u8]) -> Option<i64> {
         if !byte.is_ascii_digit() {
             return None;
         }
-        value = value
-            .checked_mul(10)?
-            .checked_add(i64::from(byte - b'0'))?;
+        value = value.checked_mul(10)?.checked_add(i64::from(byte - b'0'))?;
     }
     Some(value)
 }
@@ -161,9 +155,18 @@ mod tests {
     #[test]
     fn parses_utc_offsets_and_fractional_seconds() {
         assert_eq!(secs("1970-01-01T00:00:00Z"), 0);
-        assert_eq!(secs("2024-01-01T00:00:00.123456Z"), secs("2024-01-01T00:00:00Z"));
-        assert_eq!(secs("2024-01-01T08:00:00+08:00"), secs("2024-01-01T00:00:00Z"));
-        assert_eq!(secs("2023-12-31T19:00:00-05:00"), secs("2024-01-01T00:00:00Z"));
+        assert_eq!(
+            secs("2024-01-01T00:00:00.123456Z"),
+            secs("2024-01-01T00:00:00Z")
+        );
+        assert_eq!(
+            secs("2024-01-01T08:00:00+08:00"),
+            secs("2024-01-01T00:00:00Z")
+        );
+        assert_eq!(
+            secs("2023-12-31T19:00:00-05:00"),
+            secs("2024-01-01T00:00:00Z")
+        );
         assert_eq!(
             secs("2024-03-01T00:00:00Z") - secs("2024-02-28T00:00:00Z"),
             2 * 86_400

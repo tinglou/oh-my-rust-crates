@@ -231,10 +231,7 @@ impl ApiCrate {
             .into_iter()
             .filter_map(|version| {
                 let parsed = Version::parse(&version.num).ok()?;
-                let created_at = version
-                    .created_at
-                    .as_deref()
-                    .and_then(parse_rfc3339);
+                let created_at = version.created_at.as_deref().and_then(parse_rfc3339);
                 Some(VersionInfo {
                     version: parsed,
                     created_at,
