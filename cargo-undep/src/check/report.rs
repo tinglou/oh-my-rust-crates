@@ -10,8 +10,8 @@ use std::io::IsTerminal;
 use comfy_table::{Attribute, Cell, Color, ContentArrangement, LineStyle, Table, TableStyle};
 
 use super::model::{
-    AdvisoryDbStatus, CheckReport, DependencyRow, LicenseFinding, SecurityFinding, SecurityKind,
-    Tone, UpdateStatus,
+    AdvisoryDbStatus, CheckReport, DependencyRow, LicenseChange, LicenseFinding,
+    LicenseFindingKind, LicenseRisk, SecurityFinding, SecurityKind, Tone, UpdateStatus,
 };
 
 /// Options controlling how a report is rendered.
@@ -96,6 +96,26 @@ fn display_status_label(row: &DependencyRow) -> &'static str {
         "STALE"
     } else {
         row.status_label()
+    }
+}
+
+fn license_finding_priority(kind: LicenseFindingKind) -> u8 {
+    match kind {
+        LicenseFindingKind::Restricted => 0,
+        LicenseFindingKind::WeakCopyleft => 1,
+        LicenseFindingKind::Missing => 2,
+        LicenseFindingKind::Unrecognized => 3,
+        LicenseFindingKind::LicenseFile => 4,
+    }
+}
+
+fn license_change_priority(risk: LicenseRisk) -> u8 {
+    match risk {
+        LicenseRisk::Restricted => 0,
+        LicenseRisk::WeakCopyleft => 1,
+        LicenseRisk::Missing => 2,
+        LicenseRisk::Invalid => 3,
+        LicenseRisk::Allowed => 4,
     }
 }
 
@@ -321,12 +341,21 @@ pub fn render_text(report: &CheckReport, options: &RenderOptions) -> String {
         }
     }
 
+    let mut license_findings: Vec<&LicenseFinding> = report.license_findings.iter().collect();
+    license_findings.sort_by(|left, right| {
+        license_finding_priority(left.kind)
+            .cmp(&license_finding_priority(right.kind))
+            .then_with(|| left.package.cmp(&right.package))
+            .then_with(|| left.version.cmp(&right.version))
+            .then_with(|| left.kind.label().cmp(right.kind.label()))
+    });
+
     let _ = writeln!(out);
-    let _ = writeln!(out, "License findings ({})", report.license_findings.len());
-    if report.license_findings.is_empty() {
+    let _ = writeln!(out, "License findings ({})", license_findings.len());
+    if license_findings.is_empty() {
         let _ = writeln!(out, "  none");
     } else {
-        for finding in &report.license_findings {
+        for finding in license_findings {
             let label = paint(
                 &format!("[{}]", finding.kind.label()),
                 finding.kind.tone(),
@@ -354,12 +383,21 @@ pub fn render_text(report: &CheckReport, options: &RenderOptions) -> String {
         }
     }
 
+    let mut license_changes: Vec<&LicenseChange> = report.license_changes.iter().collect();
+    license_changes.sort_by(|left, right| {
+        license_change_priority(left.to_risk)
+            .cmp(&license_change_priority(right.to_risk))
+            .then_with(|| left.package.cmp(&right.package))
+            .then_with(|| left.from_version.cmp(&right.from_version))
+            .then_with(|| left.to_version.cmp(&right.to_version))
+    });
+
     let _ = writeln!(out);
-    let _ = writeln!(out, "License changes ({})", report.license_changes.len());
-    if report.license_changes.is_empty() {
+    let _ = writeln!(out, "License changes ({})", license_changes.len());
+    if license_changes.is_empty() {
         let _ = writeln!(out, "  none");
     } else {
-        for change in &report.license_changes {
+        for change in license_changes {
             let label = paint(
                 &format!("[{}]", change.to_risk.label()),
                 change.tone(),
@@ -505,10 +543,89 @@ pub(crate) fn styled_cell(text: impl Into<String>, tone: Tone, use_color: bool) 
     }
 }
 
+/// Sort category for table rows and warnings within a row.
+///
+/// The declaration order is the display priority: variants earlier in the enum
+/// appear first in the rendered table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum TableCategory {
+    Vulnerability,
+    Unsound,
+    Yanked,
+    RestrictedLicense,
+    Unmaintained,
+    LicenseIssue,
+    BreakingUpdate,
+    RequirementUpdate,
+    CompatibleUpdate,
+    Stale,
+    UpToDate,
+    Msrv,
+    Notice,
+    Skipped,
+    Other,
+}
+
+fn security_category(kind: SecurityKind) -> TableCategory {
+    match kind {
+        SecurityKind::Vulnerability => TableCategory::Vulnerability,
+        SecurityKind::Unsound => TableCategory::Unsound,
+        SecurityKind::Yanked => TableCategory::Yanked,
+        SecurityKind::Unmaintained => TableCategory::Unmaintained,
+        SecurityKind::Notice => TableCategory::Notice,
+    }
+}
+
+fn license_finding_category(kind: LicenseFindingKind) -> TableCategory {
+    match kind {
+        LicenseFindingKind::Restricted => TableCategory::RestrictedLicense,
+        LicenseFindingKind::WeakCopyleft
+        | LicenseFindingKind::Missing
+        | LicenseFindingKind::Unrecognized
+        | LicenseFindingKind::LicenseFile => TableCategory::LicenseIssue,
+    }
+}
+
+fn license_risk_category(risk: LicenseRisk) -> TableCategory {
+    match risk {
+        LicenseRisk::Restricted => TableCategory::RestrictedLicense,
+        LicenseRisk::WeakCopyleft | LicenseRisk::Invalid | LicenseRisk::Missing => {
+            TableCategory::LicenseIssue
+        }
+        LicenseRisk::Allowed => TableCategory::Other,
+    }
+}
+
+fn dependency_category(row: &DependencyRow) -> TableCategory {
+    if row.current_yanked {
+        return TableCategory::Yanked;
+    }
+    match row.status {
+        UpdateStatus::BreakingUpdate => TableCategory::BreakingUpdate,
+        UpdateStatus::RequirementUpdate => TableCategory::RequirementUpdate,
+        UpdateStatus::CompatibleUpdate => TableCategory::CompatibleUpdate,
+        UpdateStatus::UpToDate if row.current_stale || row.latest_stale => TableCategory::Stale,
+        UpdateStatus::UpToDate => TableCategory::UpToDate,
+    }
+}
+
+fn notice_category(kind: &str) -> TableCategory {
+    if kind == "MSRV" {
+        TableCategory::Msrv
+    } else {
+        TableCategory::Notice
+    }
+}
+
+struct TableWarning {
+    text: String,
+    category: TableCategory,
+}
+
 struct TableRow {
     crate_name: String,
     version: String,
-    warnings: Vec<String>,
+    warnings: Vec<TableWarning>,
     tone: Tone,
 }
 
@@ -522,15 +639,32 @@ impl TableRow {
         }
     }
 
-    fn add_warning(&mut self, warning: String, tone: Tone) {
-        self.warnings.push(warning);
+    fn add_warning(&mut self, warning: String, tone: Tone, category: TableCategory) {
+        self.warnings.push(TableWarning {
+            text: warning,
+            category,
+        });
         if tone_severity(tone) > tone_severity(self.tone) {
             self.tone = tone;
         }
     }
 
+    fn category(&self) -> TableCategory {
+        self.warnings
+            .iter()
+            .map(|warning| warning.category)
+            .min()
+            .unwrap_or(TableCategory::Other)
+    }
+
     fn warning_text(&self) -> String {
-        self.warnings.join("; ")
+        let mut warnings: Vec<&TableWarning> = self.warnings.iter().collect();
+        warnings.sort_by_key(|warning| warning.category);
+        warnings
+            .into_iter()
+            .map(|warning| warning.text.as_str())
+            .collect::<Vec<_>>()
+            .join("; ")
     }
 }
 
@@ -552,17 +686,38 @@ fn add_table_warning(
     version: &str,
     warning: String,
     tone: Tone,
+    category: TableCategory,
 ) {
     if let Some(row) = rows
         .iter_mut()
         .find(|row| row.crate_name == crate_name && row.version == version)
     {
-        row.add_warning(warning, tone);
+        row.add_warning(warning, tone, category);
         return;
     }
     let mut row = TableRow::new(crate_name, version);
-    row.add_warning(warning, tone);
+    row.add_warning(warning, tone, category);
     rows.push(row);
+}
+
+fn compare_versions(left: &str, right: &str) -> std::cmp::Ordering {
+    match (semver::Version::parse(left), semver::Version::parse(right)) {
+        (Ok(left), Ok(right)) => left.cmp(&right),
+        _ => left.cmp(right),
+    }
+}
+
+fn compare_table_rows(left: &TableRow, right: &TableRow) -> std::cmp::Ordering {
+    left.category()
+        .cmp(&right.category())
+        .then_with(|| {
+            left.crate_name
+                .to_ascii_lowercase()
+                .cmp(&right.crate_name.to_ascii_lowercase())
+        })
+        .then_with(|| compare_versions(&left.version, &right.version))
+        .then_with(|| left.crate_name.cmp(&right.crate_name))
+        .then_with(|| left.version.cmp(&right.version))
 }
 
 /// Render the compact `comfy-table` report.
@@ -596,6 +751,7 @@ pub fn render_table(report: &CheckReport, options: &RenderOptions) -> String {
             &finding.version.to_string(),
             warning,
             finding.kind.tone(),
+            security_category(finding.kind),
         );
     }
 
@@ -612,6 +768,7 @@ pub fn render_table(report: &CheckReport, options: &RenderOptions) -> String {
             &finding.version.to_string(),
             warning,
             finding.kind.tone(),
+            license_finding_category(finding.kind),
         );
     }
 
@@ -628,6 +785,7 @@ pub fn render_table(report: &CheckReport, options: &RenderOptions) -> String {
             &change.from_version.to_string(),
             warning,
             change.tone(),
+            license_risk_category(change.to_risk),
         );
     }
 
@@ -636,12 +794,14 @@ pub fn render_table(report: &CheckReport, options: &RenderOptions) -> String {
         if is_quiet_dependency_row(row) {
             continue;
         }
+        let category = dependency_category(row);
         add_table_warning(
             &mut rows,
             &row.name,
             &version,
             display_status_label(row).to_string(),
             row.status_tone(),
+            category,
         );
 
         let info = dependency_info(row, options.verbose);
@@ -657,12 +817,20 @@ pub fn render_table(report: &CheckReport, options: &RenderOptions) -> String {
             Tone::Plain
         };
         if !info.is_empty() {
-            add_table_warning(&mut rows, &row.name, &version, info.join("; "), info_tone);
+            add_table_warning(
+                &mut rows,
+                &row.name,
+                &version,
+                info.join("; "),
+                info_tone,
+                category,
+            );
         }
     }
 
     for notice in &report.notices {
         let warning = format!("[{}] {}", notice.kind, notice.detail);
+        let category = notice_category(&notice.kind);
         if let Some(row) = rows.iter_mut().find(|row| {
             row.crate_name == notice.package
                 && notice
@@ -670,16 +838,23 @@ pub fn render_table(report: &CheckReport, options: &RenderOptions) -> String {
                     .as_ref()
                     .is_some_and(|version| row.version == version.to_string())
         }) {
-            row.add_warning(warning, notice.tone);
+            row.add_warning(warning, notice.tone, category);
         } else if let Some(row) = rows.iter_mut().find(|row| row.crate_name == notice.package) {
-            row.add_warning(warning, notice.tone);
+            row.add_warning(warning, notice.tone, category);
         } else {
             let version = notice
                 .version
                 .as_ref()
                 .map(ToString::to_string)
                 .unwrap_or_else(|| "-".to_string());
-            add_table_warning(&mut rows, &notice.package, &version, warning, notice.tone);
+            add_table_warning(
+                &mut rows,
+                &notice.package,
+                &version,
+                warning,
+                notice.tone,
+                category,
+            );
         }
     }
 
@@ -690,8 +865,17 @@ pub fn render_table(report: &CheckReport, options: &RenderOptions) -> String {
             .as_ref()
             .map(ToString::to_string)
             .unwrap_or_else(|| "-".to_string());
-        add_table_warning(&mut rows, &skipped.package, &version, warning, Tone::Gray);
+        add_table_warning(
+            &mut rows,
+            &skipped.package,
+            &version,
+            warning,
+            Tone::Gray,
+            TableCategory::Skipped,
+        );
     }
+
+    rows.sort_by(compare_table_rows);
 
     let mut out = String::new();
     for line in context_lines(report, use_color) {
@@ -1358,5 +1542,258 @@ mod tests {
             assert!(demo_line.contains(" 1.0.0 "));
             assert!(!demo_line.contains("1.0.0/"));
         }
+    }
+
+    #[test]
+    fn table_sorts_rows_and_warnings_by_category() {
+        let mut report = sample_report();
+        let template = report.direct[0].clone();
+        report.security.clear();
+        report.license_findings.clear();
+        report.license_changes.clear();
+        report.direct.clear();
+        report.transitive.clear();
+        report.notices.clear();
+        report.skipped.clear();
+
+        let dependency = |name: &str, status: UpdateStatus| {
+            let mut row = template.clone();
+            row.name = name.to_string();
+            row.requirement = Some("^1.0".to_string());
+            row.status = status;
+            row.current_stale = false;
+            row.latest_stale = false;
+            row.current_yanked = false;
+            row.notes.clear();
+            row.latest_compatible = Some(Version::new(1, 2, 0));
+            row.latest_overall = Some(match status {
+                UpdateStatus::BreakingUpdate => Version::new(2, 0, 0),
+                UpdateStatus::UpToDate => Version::new(1, 0, 0),
+                _ => Version::new(1, 2, 0),
+            });
+            if status == UpdateStatus::UpToDate {
+                row.current_stale = true;
+                row.latest_stale = true;
+                row.current_age_days = Some(400);
+                row.latest_age_days = Some(400);
+            }
+            row
+        };
+
+        report.security = vec![
+            SecurityFinding {
+                kind: SecurityKind::Vulnerability,
+                id: "RUSTSEC-2026-0001".to_string(),
+                package: "z-vuln".to_string(),
+                version: Version::new(1, 0, 0),
+                title: "Vulnerable".to_string(),
+                patched: Vec::new(),
+                direct: true,
+            },
+            SecurityFinding {
+                kind: SecurityKind::Unmaintained,
+                id: "RUSTSEC-2026-0002".to_string(),
+                package: "unmaintained-crate".to_string(),
+                version: Version::new(1, 0, 0),
+                title: "Unmaintained".to_string(),
+                patched: Vec::new(),
+                direct: true,
+            },
+        ];
+        report.license_findings = vec![
+            LicenseFinding {
+                kind: LicenseFindingKind::Restricted,
+                package: "restricted-crate".to_string(),
+                version: Version::new(1, 0, 0),
+                license: Some("GPL-3.0".to_string()),
+                detail: String::new(),
+                direct: true,
+            },
+            LicenseFinding {
+                kind: LicenseFindingKind::WeakCopyleft,
+                package: "weak-crate".to_string(),
+                version: Version::new(1, 0, 0),
+                license: Some("MPL-2.0".to_string()),
+                detail: String::new(),
+                direct: true,
+            },
+        ];
+        report.license_changes = vec![LicenseChange {
+            package: "z-vuln".to_string(),
+            from_version: Version::new(1, 0, 0),
+            from_license: Some("MIT".to_string()),
+            to_version: Version::new(2, 0, 0),
+            to_license: Some("GPL-3.0".to_string()),
+            to_risk: LicenseRisk::Restricted,
+            detail: "MIT -> GPL-3.0".to_string(),
+        }];
+        let mut z_vuln = dependency("z-vuln", UpdateStatus::BreakingUpdate);
+        z_vuln.requirement = Some("=1.0.0".to_string());
+        report.direct = vec![
+            z_vuln,
+            dependency("stale-crate", UpdateStatus::UpToDate),
+            dependency("compat-crate", UpdateStatus::CompatibleUpdate),
+            dependency("a-compat", UpdateStatus::CompatibleUpdate),
+            dependency("req-crate", UpdateStatus::RequirementUpdate),
+            dependency("break-crate", UpdateStatus::BreakingUpdate),
+        ];
+        report.notices = vec![Notice {
+            kind: "MSRV".to_string(),
+            package: "msrv-crate".to_string(),
+            version: Some(Version::new(1, 0, 0)),
+            detail: "1.90.0 > 1.75.0".to_string(),
+            tone: Tone::Yellow,
+        }];
+        report.skipped = vec![SkippedItem {
+            category: "METADATA".to_string(),
+            package: "missing".to_string(),
+            version: Some(Version::new(1, 0, 0)),
+            detail: "not cached (offline)".to_string(),
+        }];
+
+        let table = render_table(
+            &report,
+            &RenderOptions {
+                table: true,
+                use_color: false,
+                verbose: false,
+            },
+        );
+        let lines: Vec<&str> = table.lines().collect();
+        let separator_index = lines
+            .iter()
+            .position(|line| line.trim_start().starts_with('─'))
+            .unwrap();
+        let crates: Vec<&str> = lines[separator_index + 1..]
+            .iter()
+            .filter(|line| !line.trim().is_empty())
+            .map(|line| line.split_whitespace().next().unwrap())
+            .collect();
+        assert_eq!(
+            crates,
+            vec![
+                "z-vuln",
+                "restricted-crate",
+                "unmaintained-crate",
+                "weak-crate",
+                "break-crate",
+                "req-crate",
+                "a-compat",
+                "compat-crate",
+                "stale-crate",
+                "msrv-crate",
+                "missing",
+            ]
+        );
+
+        let z_vuln_line = lines
+            .iter()
+            .find(|line| line.trim_start().starts_with("z-vuln "))
+            .unwrap();
+        let vuln_pos = z_vuln_line.find("[VULNERABILITY]").unwrap();
+        let restricted_pos = z_vuln_line.find("[RESTRICTED]").unwrap();
+        let update_pos = z_vuln_line.find("BREAKING UPDATE").unwrap();
+        let info_pos = z_vuln_line.find("locked(400 days)").unwrap();
+        assert!(vuln_pos < restricted_pos);
+        assert!(restricted_pos < update_pos);
+        assert!(update_pos < info_pos);
+    }
+
+    #[test]
+    fn text_license_sections_sort_by_risk_then_crate() {
+        let mut report = sample_report();
+        let finding = |kind: LicenseFindingKind, package: &str| LicenseFinding {
+            kind,
+            package: package.to_string(),
+            version: Version::new(1, 0, 0),
+            license: Some("MIT".to_string()),
+            detail: String::new(),
+            direct: true,
+        };
+        report.license_findings = vec![
+            finding(LicenseFindingKind::LicenseFile, "b-license-file"),
+            finding(LicenseFindingKind::WeakCopyleft, "a-weak"),
+            finding(LicenseFindingKind::Restricted, "z-restricted"),
+            finding(LicenseFindingKind::Unrecognized, "u-unrecognized"),
+            finding(LicenseFindingKind::Missing, "m-missing"),
+            finding(LicenseFindingKind::Restricted, "a-restricted"),
+        ];
+        let change = |risk: LicenseRisk, package: &str| LicenseChange {
+            package: package.to_string(),
+            from_version: Version::new(1, 0, 0),
+            from_license: Some("MIT".to_string()),
+            to_version: Version::new(2, 0, 0),
+            to_license: Some("GPL-3.0".to_string()),
+            to_risk: risk,
+            detail: "MIT -> GPL-3.0".to_string(),
+        };
+        report.license_changes = vec![
+            change(LicenseRisk::Allowed, "a-allowed"),
+            change(LicenseRisk::Invalid, "a-invalid"),
+            change(LicenseRisk::Restricted, "z-restricted"),
+            change(LicenseRisk::WeakCopyleft, "a-weak"),
+            change(LicenseRisk::Missing, "m-missing"),
+            change(LicenseRisk::Restricted, "b-restricted"),
+        ];
+
+        let text = render_text(
+            &report,
+            &RenderOptions {
+                table: false,
+                use_color: false,
+                verbose: false,
+            },
+        );
+
+        fn section<'a>(text: &'a str, header: &str) -> Vec<&'a str> {
+            let lines: Vec<&'a str> = text.lines().collect();
+            let start = lines
+                .iter()
+                .position(|line| line.starts_with(header))
+                .unwrap()
+                + 1;
+            lines[start..]
+                .iter()
+                .take_while(|line| !line.trim().is_empty())
+                .copied()
+                .collect()
+        }
+
+        fn assert_order(lines: &[&str], expected: &[&str]) {
+            let joined = lines.join("\n");
+            let mut cursor = 0;
+            for name in expected {
+                let position = joined[cursor..]
+                    .find(name)
+                    .unwrap_or_else(|| panic!("{name:?} missing or out of order in:\n{joined}"));
+                cursor += position + name.len();
+            }
+        }
+
+        let findings = section(&text, "License findings");
+        assert_order(
+            &findings,
+            &[
+                "a-restricted",
+                "z-restricted",
+                "a-weak",
+                "m-missing",
+                "u-unrecognized",
+                "b-license-file",
+            ],
+        );
+
+        let changes = section(&text, "License changes");
+        assert_order(
+            &changes,
+            &[
+                "b-restricted",
+                "z-restricted",
+                "a-weak",
+                "m-missing",
+                "a-invalid",
+                "a-allowed",
+            ],
+        );
     }
 }
