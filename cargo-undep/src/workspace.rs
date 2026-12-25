@@ -804,9 +804,6 @@ foo = "1"
         assert_eq!(workspace.dependencies.len(), 1);
         assert_eq!(workspace.dependencies[0].name, "foo");
         assert_eq!(workspace.manifest_text.matches("foo =").count(), 1);
-        assert_eq!(
-            workspace.original_manifest_text.matches("foo =").count(),
-            2
-        );
+        assert_eq!(workspace.original_manifest_text.matches("foo =").count(), 2);
     }
 }

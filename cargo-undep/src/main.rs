@@ -7,8 +7,11 @@
 //! removes unused entries; the `hoist` command moves compatible member
 //! dependency sources into `[workspace.dependencies]`; the `sort` command
 //! merges duplicate workspace dependencies and groups dependency tables by path
-//! and crate category.
+//! and crate category. The read-only `check` command reports available
+//! updates, staleness, MSRV issues, RUSTSEC advisories, and license policy
+//! findings for the workspace.
 
+mod check;
 mod cleaner;
 mod cli;
 mod git;
@@ -23,6 +26,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
+use comfy_table::{Cell, Table};
+
+use check::model::Tone;
 use cli::{Args, Mode};
 
 fn main() -> ExitCode {
@@ -49,39 +55,66 @@ fn run() -> Result<(), String> {
     let workspace = match args.mode {
         // `sort` merges duplicate workspace dependencies, so it must tolerate a
         // manifest that the strict loader would reject.
-        Some(Mode::Sort) => workspace::Workspace::load_for_sort(&manifest_path)?,
+        Some(Mode::Sort(_)) => workspace::Workspace::load_for_sort(&manifest_path)?,
         _ => workspace::Workspace::load(&manifest_path)?,
     };
 
+    let verbose = args.verbose;
     match args.mode {
-        None => report_all(&workspace, args.verbose),
-        Some(Mode::Clean) => run_clean(
+        None => report_all(&workspace, verbose, args.table),
+        Some(Mode::Clean(change)) => run_clean(
             &workspace,
-            args.fix,
-            args.build,
-            args.allow_dirty,
+            change.fix,
+            change.build,
+            change.allow_dirty,
             &manifest_path,
         ),
-        Some(Mode::Hoist) => {
+        Some(Mode::Hoist(change)) => {
             let scope = hoist_scope(&workspace, &current_dir);
             run_hoist(
                 &workspace,
-                args.fix,
-                args.build,
-                args.allow_dirty,
+                change.fix,
+                change.build,
+                change.allow_dirty,
                 &manifest_path,
                 scope,
-                args.verbose,
+                verbose,
             )
         }
-        Some(Mode::Sort) => run_sort(
+        Some(Mode::Sort(change)) => run_sort(
             &workspace,
-            args.fix,
-            args.build,
-            args.allow_dirty,
+            change.fix,
+            change.build,
+            change.allow_dirty,
             &manifest_path,
         ),
+        Some(Mode::Check(check_args)) => run_check(&workspace, check_args, verbose, args.table),
     }
+}
+
+/// Run the read-only `check` command.
+///
+/// Advisory findings, outdated dependencies, license issues, and unavailable
+/// data are all reported in the output and still return `Ok(())`. Only fatal
+/// errors (unreadable workspace, missing/invalid `Cargo.lock`) propagate as
+/// `Err`.
+fn run_check(
+    workspace: &workspace::Workspace,
+    check_args: cli::CheckArgs,
+    verbose: bool,
+    table: bool,
+) -> Result<(), String> {
+    let options = check::CheckOptions {
+        table,
+        offline: check_args.offline,
+        all: check_args.all,
+        stale_days: check_args.stale_days,
+        min_publish_age_days: check_args.min_publish_age,
+        cache_max_age_days: check_args.cache_max_age,
+        verbose,
+        ..check::CheckOptions::default()
+    };
+    check::run(workspace, &options)
 }
 
 /// Limit `hoist` to the current directory when it is not the workspace root.
@@ -90,14 +123,25 @@ fn hoist_scope<'a>(workspace: &workspace::Workspace, current_dir: &'a Path) -> O
         .then_some(current_dir)
 }
 
-fn report_all(workspace: &workspace::Workspace, verbose: bool) -> Result<(), String> {
+fn report_all(workspace: &workspace::Workspace, verbose: bool, table: bool) -> Result<(), String> {
     let unused = workspace.unused_dependencies()?;
-    print_unused(workspace, &unused);
-
     let plan = hoist::plan(workspace)?;
-    print_hoist_plan(&plan, verbose);
 
-    if !unused.is_empty() || !plan.hoisted.is_empty() || plan.reported_skipped(verbose).next().is_some() {
+    if table {
+        let use_color = check::report::color_enabled();
+        print!(
+            "{}",
+            render_all_table(workspace, &unused, &plan, verbose, use_color)
+        );
+    } else {
+        print_unused(workspace, &unused);
+        print_hoist_plan(&plan, verbose);
+    }
+
+    if !unused.is_empty()
+        || !plan.hoisted.is_empty()
+        || plan.reported_skipped(verbose).next().is_some()
+    {
         println!();
         println!(
             "Run `cargo undep clean --fix` to remove unused dependencies or `cargo undep hoist --fix` to hoist dependencies."
@@ -105,6 +149,121 @@ fn report_all(workspace: &workspace::Workspace, verbose: bool) -> Result<(), Str
     }
 
     Ok(())
+}
+
+/// Render the no-command summary (unused workspace dependencies and hoist
+/// plan) as a single compact, optionally colored table.
+fn render_all_table(
+    workspace: &workspace::Workspace,
+    unused: &[&workspace::WorkspaceDependency],
+    plan: &hoist::HoistPlan,
+    verbose: bool,
+    use_color: bool,
+) -> String {
+    let mut table = Table::new();
+    check::report::style_table(&mut table, use_color);
+    table.set_header(vec![
+        check::report::header_cell("Kind", use_color),
+        check::report::header_cell("Dependency", use_color),
+        check::report::header_cell("Source", use_color),
+        check::report::header_cell("Declarations", use_color),
+        check::report::header_cell("Details", use_color),
+    ]);
+
+    let mut row_count = 0;
+    let mut add_row = |kind: &str,
+                       tone: Tone,
+                       dependency: String,
+                       source: String,
+                       declarations: String,
+                       details: String| {
+        table.add_row(vec![
+            check::report::styled_cell(kind, tone, use_color),
+            Cell::new(dependency),
+            Cell::new(source),
+            Cell::new(declarations),
+            check::report::styled_cell(details, tone, use_color),
+        ]);
+        row_count += 1;
+    };
+
+    for dependency in unused {
+        add_row(
+            "UNUSED",
+            Tone::RedBold,
+            dependency.name.clone(),
+            "-".to_string(),
+            "-".to_string(),
+            format!(
+                "{}:{}",
+                workspace.manifest_path.display(),
+                dependency.start_line + 1
+            ),
+        );
+    }
+
+    for dependency in &plan.hoisted {
+        add_row(
+            "HOISTABLE",
+            Tone::Cyan,
+            dependency.name.clone(),
+            dependency.source.clone(),
+            dependency.declarations.to_string(),
+            dependency
+                .manifests
+                .iter()
+                .map(|manifest| manifest.display().to_string())
+                .collect::<Vec<_>>()
+                .join("; "),
+        );
+    }
+
+    for dependency in &plan.enforced {
+        add_row(
+            "ENFORCED",
+            Tone::Yellow,
+            dependency.name.clone(),
+            dependency.source.clone(),
+            dependency.declarations.to_string(),
+            dependency
+                .manifests
+                .iter()
+                .map(|manifest| manifest.display().to_string())
+                .collect::<Vec<_>>()
+                .join("; "),
+        );
+    }
+
+    for dependency in plan.reported_skipped(verbose) {
+        let mut details = vec![dependency.reason.clone()];
+        for info in &dependency.manifests {
+            if info.detail.is_empty() {
+                details.push(info.path.display().to_string());
+            } else {
+                details.push(format!("{}: {}", info.path.display(), info.detail));
+            }
+        }
+        add_row(
+            "SKIPPED",
+            Tone::Gray,
+            dependency.name.clone(),
+            conflict_label(dependency.conflict_type).to_string(),
+            dependency.manifests.len().to_string(),
+            details.join("; "),
+        );
+    }
+
+    if row_count == 0 {
+        table.add_row(vec![
+            check::report::styled_cell("OK", Tone::Green, use_color),
+            Cell::new("-"),
+            Cell::new("-"),
+            Cell::new("-"),
+            Cell::new("no unused or hoistable workspace dependencies"),
+        ]);
+    }
+
+    format!("{table}\n")
 }
 
 fn run_clean(
@@ -329,20 +488,12 @@ fn print_hoist_plan(plan: &hoist::HoistPlan, verbose: bool) {
         println!();
         println!("Skipped dependencies ({}):", skipped.len());
         for dependency in skipped {
-            let category = match dependency.conflict_type {
-                hoist::ConflictType::VersionConflict => "[version conflict] ",
-                hoist::ConflictType::DefaultFeaturesConflict => "[default-features conflict] ",
-                hoist::ConflictType::CustomRegistry => "[custom registry] ",
-                hoist::ConflictType::AmbiguousSource => "[ambiguous source] ",
-                hoist::ConflictType::MissingSource => "[missing source] ",
-                hoist::ConflictType::PackageConflict => "[package conflict] ",
-                hoist::ConflictType::PathConflict => "[path conflict] ",
-                hoist::ConflictType::GitConflict => "[git conflict] ",
-                hoist::ConflictType::SourceTypeConflict => "[source type conflict] ",
-                hoist::ConflictType::PartialVersion => "[partial version] ",
-                hoist::ConflictType::HoistDisabled => "[hoist disabled] ",
-            };
-            println!("  - {}{}: {}", category, dependency.name, dependency.reason);
+            println!(
+                "  - [{}] {}: {}",
+                conflict_label(dependency.conflict_type),
+                dependency.name,
+                dependency.reason
+            );
             for info in &dependency.manifests {
                 if info.detail.is_empty() {
                     println!("      {}", info.path.display());
@@ -351,6 +502,22 @@ fn print_hoist_plan(plan: &hoist::HoistPlan, verbose: bool) {
                 }
             }
         }
+    }
+}
+
+fn conflict_label(conflict_type: hoist::ConflictType) -> &'static str {
+    match conflict_type {
+        hoist::ConflictType::VersionConflict => "version conflict",
+        hoist::ConflictType::DefaultFeaturesConflict => "default-features conflict",
+        hoist::ConflictType::CustomRegistry => "custom registry",
+        hoist::ConflictType::AmbiguousSource => "ambiguous source",
+        hoist::ConflictType::MissingSource => "missing source",
+        hoist::ConflictType::PackageConflict => "package conflict",
+        hoist::ConflictType::PathConflict => "path conflict",
+        hoist::ConflictType::GitConflict => "git conflict",
+        hoist::ConflictType::SourceTypeConflict => "source type conflict",
+        hoist::ConflictType::PartialVersion => "partial version",
+        hoist::ConflictType::HoistDisabled => "hoist disabled",
     }
 }
 
@@ -445,4 +612,143 @@ fn ensure_manifest_git_safety(
         "these Cargo.toml files have uncommitted changes: {}. Commit or stash them, or re-run with --allow-dirty.",
         dirty_manifests.join(", ")
     ))
+}
+
+#[cfg(test)]
+mod overview_tests {
+    use super::*;
+
+    fn write(path: &Path, contents: &str) {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+        fs::write(path, contents).unwrap();
+    }
+
+    fn fixture_workspace(name: &str) -> PathBuf {
+        static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let count = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!(
+            "cargo-undep-overview-{}-{count}-{name}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        write(
+            &root.join("Cargo.toml"),
+            r#"[workspace]
+members = ["a", "b"]
+resolver = "2"
+
+[workspace.dependencies]
+unused = "1"
+"#,
+        );
+        write(
+            &root.join("a/Cargo.toml"),
+            r#"[package]
+name = "a"
+version = "0.1.0"
+
+[dependencies]
+shared = "1"
+"#,
+        );
+        write(
+            &root.join("b/Cargo.toml"),
+            r#"[package]
+name = "b"
+version = "0.1.0"
+
+[dependencies]
+shared = "1"
+"#,
+        );
+        root
+    }
+
+    fn render_at(root: &Path, use_color: bool) -> String {
+        let workspace = workspace::Workspace::load(&root.join("Cargo.toml")).unwrap();
+        let unused = workspace.unused_dependencies().unwrap();
+        let plan = hoist::plan(&workspace).unwrap();
+        render_all_table(&workspace, &unused, &plan, false, use_color)
+    }
+
+    fn render(use_color: bool) -> String {
+        let root = fixture_workspace(if use_color { "color" } else { "plain" });
+        render_at(&root, use_color)
+    }
+
+    fn strip_ansi(text: &str) -> String {
+        let mut result = String::new();
+        let mut chars = text.chars().peekable();
+        while let Some(ch) = chars.next() {
+            if ch == '\x1b' {
+                if chars.peek() == Some(&'[') {
+                    chars.next();
+                    for next in chars.by_ref() {
+                        if next == 'm' {
+                            break;
+                        }
+                    }
+                }
+            } else {
+                result.push(ch);
+            }
+        }
+        result
+    }
+
+    #[test]
+    fn no_command_table_lists_unused_and_hoistable_entries() {
+        let table = render(false);
+        assert!(!table.contains('\x1b'));
+        assert!(table.contains("UNUSED"));
+        assert!(table.contains("HOISTABLE"));
+        assert!(table.contains("unused"));
+        assert!(table.contains("shared"));
+        for ch in ['│', '┌', '┐', '└', '┘', '├', '┤', '┬', '┴', '┼', '+', '|'] {
+            assert!(
+                !table.contains(ch),
+                "table contains border character {ch:?}"
+            );
+        }
+        let lines: Vec<&str> = table.lines().collect();
+        let separators: Vec<&str> = lines
+            .iter()
+            .copied()
+            .filter(|line| {
+                let trimmed = line.trim();
+                !trimmed.is_empty()
+                    && trimmed.chars().all(|ch| ch == '─' || ch == ' ')
+                    && trimmed.contains('─')
+            })
+            .collect();
+        assert_eq!(separators.len(), 1);
+        let header_index = lines
+            .iter()
+            .position(|line| line.contains("Dependency") && line.contains("Details"))
+            .unwrap();
+        let separator_index = lines
+            .iter()
+            .position(|line| separators.contains(line))
+            .unwrap();
+        assert_eq!(separator_index, header_index + 1);
+    }
+
+    #[test]
+    fn no_command_table_colors_only_when_enabled_and_keeps_labels() {
+        let root = fixture_workspace("colored-plain");
+        let colored = render_at(&root, true);
+        let plain = render_at(&root, false);
+        // crossterm emits 256-color sequences for cell colors and bold for the
+        // UNUSED label; text labels remain in both colored and plain modes.
+        assert!(colored.contains("\x1b[1m"));
+        assert!(colored.contains("\x1b[38;5;9m"));
+        assert!(colored.contains("UNUSED"));
+        assert!(colored.contains("\x1b[38;5;14m"));
+        assert!(colored.contains("HOISTABLE"));
+        assert_eq!(strip_ansi(&colored), plain);
+        assert!(plain.contains("UNUSED"));
+        assert!(plain.contains("HOISTABLE"));
+    }
 }
