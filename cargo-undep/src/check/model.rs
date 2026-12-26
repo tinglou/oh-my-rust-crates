@@ -448,7 +448,7 @@ pub struct CheckReport {
     pub offline: bool,
     /// Age of the cache snapshot when offline mode was selected automatically.
     pub cache_snapshot_age_secs: Option<i64>,
-    /// Configured maximum cache age that allows automatic offline mode.
+    /// Advisory database cache TTL in days.
     pub cache_max_age_days: u64,
     /// Stale threshold in days.
     pub stale_days: u64,

@@ -20,7 +20,7 @@ pub struct CheckArgs {
     /// Ignore updates published fewer than this many days ago (0 disables; when omitted, reads Cargo's registry.global-min-publish-age and falls back to 3)
     #[arg(long, value_name = "DAYS")]
     pub min_publish_age: Option<u64>,
-    /// Use a complete local cache without network when it was updated fewer than this many days ago (0 disables auto-offline)
+    /// Advisory database cache TTL in days (0 disables auto-offline for advisories).
     #[arg(long, value_name = "DAYS", default_value_t = 7)]
     pub cache_max_age: u64,
 }

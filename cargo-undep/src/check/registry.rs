@@ -1,4 +1,10 @@
 //! crates.io metadata fetching with a simple on-disk cache and `--offline` support.
+//!
+//! The fetch URL honors Cargo's source replacement configuration
+//! (`[source.crates-io]` → `replace-with` → `[source.<name>].registry`) read from
+//! Cargo config files (CARGO_HOME/config.toml, then `.cargo/config.toml`/`config`
+//! from the workspace root down to the invocation directory). When no replacement
+//! is configured, the official crates.io API is used.
 
 use std::collections::{HashMap, VecDeque};
 use std::fs;
@@ -9,11 +15,12 @@ use std::time::Duration;
 
 use semver::Version;
 use serde::Deserialize;
+use toml_edit::{Document, Item};
 
 use super::model::{CrateInfo, MetadataResult, VersionInfo};
 use super::time::parse_rfc3339;
 
-const CRATES_IO_API: &str = "https://crates.io/api/v1/crates";
+const DEFAULT_CRATES_IO_API: &str = "https://crates.io/api/v1/crates";
 const DEFAULT_CACHE_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 const MAX_WORKERS: usize = 8;
 
@@ -49,11 +56,16 @@ pub struct RegistryClient {
     offline: bool,
     cache_ttl: Duration,
     agent: ureq::Agent,
+    base_url: String,
 }
 
 impl RegistryClient {
     /// Create a client that stores metadata under `cache_dir/crates`.
-    pub fn new(cache_dir: PathBuf, offline: bool) -> Self {
+    ///
+    /// `base_url` is the crates.io-compatible API base, for example
+    /// `https://crates.io/api/v1/crates` or a mirror such as
+    /// `https://mirrors.ustc.edu.cn/crates.io-index/api/v1/crates`.
+    pub fn new(cache_dir: PathBuf, offline: bool, base_url: &str) -> Self {
         let config = ureq::Agent::config_builder()
             .timeout_connect(Some(Duration::from_secs(10)))
             .timeout_global(Some(Duration::from_secs(30)))
@@ -65,6 +77,7 @@ impl RegistryClient {
             offline,
             cache_ttl: DEFAULT_CACHE_TTL,
             agent,
+            base_url: base_url.to_string(),
         }
     }
 
@@ -115,7 +128,7 @@ impl RegistryClient {
     }
 
     fn fetch_remote(&self, name: &str) -> Result<(MetadataResult, Option<String>), String> {
-        let url = format!("{CRATES_IO_API}/{name}");
+        let url = format!("{}/{name}", self.base_url.trim_end_matches('/'));
         match self.agent.get(&url).call() {
             Ok(mut response) => {
                 let body = response
@@ -253,6 +266,120 @@ fn non_empty(value: Option<String>) -> Option<String> {
     })
 }
 
+/// Resolve the crates.io-compatible API base URL honoring Cargo's source
+/// replacement configuration.
+///
+/// Reads Cargo config files in the same hierarchy Cargo uses:
+/// `$CARGO_HOME/config.toml` (or `config`), then `.cargo/config.toml`/`.cargo/config`
+/// from the filesystem root down to `workspace_root` (closer directories override
+/// farther ones, `.toml` wins over `config` in the same directory).
+///
+/// Workspace-local config takes precedence over system/CARGO_HOME config:
+/// a `[source.crates-io].replace-with` or `[source.<name>].registry` defined
+/// closer to the workspace overrides any defined in CARGO_HOME.
+///
+/// If `[source.crates-io].replace-with` names another source and that source has
+/// a `registry` URL, the registry URL is used as the API base (appended with
+/// `/api/v1/crates`). Otherwise the official crates.io API is returned.
+pub fn resolve_crates_io_api_url(workspace_root: &Path) -> String {
+    let cargo_home = cargo_home_dir();
+    let mut replace_with: Option<String> = None;
+    let mut registries: Vec<(String, String)> = Vec::new(); // (source_name, registry_url)
+
+    if let Some(home) = &cargo_home {
+        load_source_config(home, &mut replace_with, &mut registries);
+    }
+    let mut ancestors: Vec<&Path> = workspace_root.ancestors().collect();
+    for dir in ancestors.drain(..).rev() {
+        load_source_config(&dir.join(".cargo"), &mut replace_with, &mut registries);
+    }
+
+    let Some(source_name) = replace_with else {
+        return DEFAULT_CRATES_IO_API.to_string();
+    };
+    // Last definition wins (workspace-local overrides CARGO_HOME).
+    for (name, registry) in registries.iter().rev() {
+        if name == &source_name {
+            let base = registry.trim_end_matches('/');
+            return format!("{base}/api/v1/crates");
+        }
+    }
+    DEFAULT_CRATES_IO_API.to_string()
+}
+
+fn cargo_home_dir() -> Option<PathBuf> {
+    if let Some(value) = std::env::var_os("CARGO_HOME")
+        && !value.is_empty()
+    {
+        return Some(PathBuf::from(value));
+    }
+    #[cfg(windows)]
+    if let Some(value) = std::env::var_os("USERPROFILE")
+        && !value.is_empty()
+    {
+        return Some(PathBuf::from(value).join(".cargo"));
+    }
+    if let Some(value) = std::env::var_os("HOME")
+        && !value.is_empty()
+    {
+        return Some(PathBuf::from(value).join(".cargo"));
+    }
+    None
+}
+
+fn load_source_config(
+    dir: &Path,
+    replace_with: &mut Option<String>,
+    registries: &mut Vec<(String, String)>,
+) {
+    // Legacy `config` is read first; `config.toml` takes precedence when both
+    // exist in the same directory.
+    load_source_config_file(&dir.join("config"), replace_with, registries);
+    load_source_config_file(&dir.join("config.toml"), replace_with, registries);
+}
+
+fn load_source_config_file(
+    path: &Path,
+    replace_with: &mut Option<String>,
+    registries: &mut Vec<(String, String)>,
+) {
+    let Ok(text) = fs::read_to_string(path) else {
+        return;
+    };
+    let Ok(document) = text.parse::<Document<String>>() else {
+        return;
+    };
+
+    // [source.crates-io] replace-with = "..."
+    // Workspace-local config overrides CARGO_HOME, so always overwrite.
+    if let Some(name) = document
+        .get("source")
+        .and_then(Item::as_table_like)
+        .and_then(|table| table.get("crates-io"))
+        .and_then(Item::as_table_like)
+        .and_then(|table| table.get("replace-with"))
+        .and_then(Item::as_str)
+    {
+        *replace_with = Some(name.to_string());
+    }
+
+    // [source.<name>] registry = "..."
+    if let Some(source_table) = document
+        .get("source")
+        .and_then(Item::as_table_like)
+    {
+        for (name, item) in source_table.iter() {
+            if let Some(registry) = item
+                .as_table_like()
+                .and_then(|table| table.get("registry"))
+                .and_then(Item::as_str)
+            {
+                registries.push((name.to_string(), registry.to_string()));
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -317,7 +444,7 @@ mod tests {
         )
         .unwrap();
 
-        let client = RegistryClient::new(cache_dir, true);
+        let client = RegistryClient::new(cache_dir, true, DEFAULT_CRATES_IO_API);
         match client.metadata("demo") {
             MetadataResult::Found(info) => {
                 assert_eq!(info.versions.len(), 1);
@@ -341,5 +468,88 @@ mod tests {
             results.get("missing"),
             Some(MetadataResult::Unavailable(_))
         ));
+    }
+
+    #[test]
+    fn resolve_api_url_uses_mirror_when_configured() {
+        let base = temp_cache("mirror-url");
+        let cargo_home = base.join("cargo-home");
+        unsafe { std::env::set_var("CARGO_HOME", &cargo_home) };
+        let workspace = base.join("workspace");
+        fs::create_dir_all(&workspace).unwrap();
+
+        write(
+            &cargo_home.join("config.toml"),
+            r#"[source.crates-io]
+replace-with = "ustc"
+[source.ustc]
+registry = "https://mirrors.ustc.edu.cn/crates.io-index"
+"#,
+        );
+
+        let url = resolve_crates_io_api_url(&workspace);
+        assert_eq!(
+            url,
+            "https://mirrors.ustc.edu.cn/crates.io-index/api/v1/crates"
+        );
+        unsafe { std::env::remove_var("CARGO_HOME") };
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn resolve_api_url_defaults_to_crates_io_without_mirror() {
+        let base = temp_cache("no-mirror");
+        let cargo_home = base.join("cargo-home");
+        unsafe { std::env::set_var("CARGO_HOME", &cargo_home) };
+        let workspace = base.join("workspace");
+        fs::create_dir_all(&workspace).unwrap();
+
+        // No config at all -> default crates.io API.
+        let url = resolve_crates_io_api_url(&workspace);
+        assert_eq!(url, DEFAULT_CRATES_IO_API);
+        unsafe { std::env::remove_var("CARGO_HOME") };
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn resolve_api_url_local_config_overrides_cargo_home() {
+        let base = temp_cache("local-overrides");
+        let cargo_home = base.join("cargo-home");
+        unsafe { std::env::set_var("CARGO_HOME", &cargo_home) };
+        let workspace = base.join("workspace");
+        fs::create_dir_all(&workspace).unwrap();
+
+        write(
+            &cargo_home.join("config.toml"),
+            r#"[source.crates-io]
+replace-with = "home-mirror"
+[source.home-mirror]
+registry = "https://home-mirror.example.com"
+"#,
+        );
+        write(
+            &workspace.join(".cargo/config.toml"),
+            r#"[source.crates-io]
+replace-with = "local-mirror"
+[source.local-mirror]
+registry = "https://local-mirror.example.com"
+"#,
+        );
+
+        // Workspace-local config takes precedence over CARGO_HOME.
+        let url = resolve_crates_io_api_url(&workspace);
+        assert_eq!(
+            url,
+            "https://local-mirror.example.com/api/v1/crates"
+        );
+        unsafe { std::env::remove_var("CARGO_HOME") };
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    fn write(path: &Path, contents: &str) {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+        fs::write(path, contents).unwrap();
     }
 }
