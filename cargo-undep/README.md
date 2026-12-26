@@ -30,7 +30,10 @@ By default only direct dependencies get update rows; pass `--all` to include tra
 
 ### Compact table output (`--table`)
 
-`--table` switches the no-command report and `check` to a compact `comfy-table` output with one header separator line, no vertical borders, no outer frame, and single-space padding. The `check` table has only `Crate`, `Version`, and `Warning` columns; all findings and status details for the same crate/version are integrated into the `Warning` cell. Rows are sorted by category priority: vulnerability/unsound/yanked, restricted license, unmaintained, other license findings, breaking update, requirement update, compatible update, stale, up to date, MSRV, other notices, then skipped/unavailable; ties are ordered by crate name (case-insensitive) and version. Warnings inside a `Warning` cell use the same category order, with dependency age/version details following their status label. Text and table modes report the same crates, findings, statuses, and details; only the layout differs. In the grouped text report, `License findings` and `License changes` entries are ordered by risk priority (restricted, weak copyleft, missing, unrecognized/invalid, license-file/allowed), then by crate name and version; dependency sections stay sorted by crate name and version. Updates published fewer than `--min-publish-age` days ago (matching Cargo 1.100's `registry.global-min-publish-age` cooldown; the CLI option overrides Cargo's config, and the fallback is `3`) are ignored as update targets, including their version/age hints, breaking-update notes, MSRV findings, and license changes; `--min-publish-age 0` (or Cargo config `"0"`) disables this filtering. When the locked version is also the latest version, the dependency is only reported if the release is stale (older than `--stale-days`); fresh up-to-date dependencies are omitted in both formats. If only a newer prerelease exists, the prerelease update is ignored (no dependency warning or notice). Findings from the other sections (security, license, MSRV, skipped data) still appear, and the table prints an `OK: no findings` row when nothing remains. For direct dependencies, the version is shown as `locked/requirement` (for example `0.1.17/0.1`); when the requirement exactly equals the locked version (with or without a leading `=`) only `0.1.17` is shown. `requirement: ...` is not repeated in the details. The no-command table has `Kind`, `Dependency`, `Source`, `Declarations`, and `Details` columns with `UNUSED`, `HOISTABLE`, `ENFORCED`, `SKIPPED`, or `OK` rows. Color is enabled only when stdout is a terminal and `NO_COLOR` is unset/empty; every status keeps a text label so color is never the only carrier of information.
+`--table` switches the no-command report and `check` to a compact `comfy-table` output with one header separator line, no vertical borders, no outer frame, and single-space padding. The `check` table has only `Crate`, `Version`, and `Warning` columns; all findings and status details for the same crate/version are integrated into the `Warning` cell. Rows are sorted by category priority: vulnerability/unsound/yanked, restricted license, unmaintained, other license findings, breaking update, requirement update, compatible update, stale, up to date, MSRV, other notices, then skipped/unavailable; ties are ordered by crate name (case-insensitive) and version. Warnings inside a `Warning` cell use the same category order, with dependency age/version details following their status label. Text and table modes report the same crates, findings, statuses, and details; only the layout differs. In the grouped text report, `License findings` and `License changes` entries are ordered by risk priority (restricted, weak copyleft, missing, unrecognized/invalid, license-file/allowed), then by crate name and version; dependency sections stay sorted by crate name and version. Updates published fewer than `--min-publish-age` days ago (matching Cargo 1.100's `registry.global-min-publish-age` cooldown; the CLI option overrides Cargo's config, and the fallback is `3`) are ignored as update targets, including their version/age hints, breaking-update notes, MSRV findings, and license changes; `--min-publish-age 0` (or Cargo config `"0"`) disables this filtering. When the locked version is also the latest version, the dependency is only reported if the release is stale (older than `--stale-days`); fresh up-to-date dependencies are omitted in both formats. If only a newer prerelease exists, the prerelease update is ignored (no dependency warning or notice). Findings from the other sections (security, license, MSRV, skipped data) still appear, and the table prints an `OK: no findings` row when nothing remains. For direct dependencies, the version is shown as `locked/requirement` (for example `0.1.17/0.1`); when the requirement exactly equals the locked version (with or without a leading `=`) only `0.1.17` is shown. `requirement: ...` is not repeated in the details. The no-command table output consists of three tables, in the same order as text (unused → direct updates/advisories → hoistable), each preceded by a title, and empty tables are omitted:
+- Unused table: no header, multi-column layout to fit terminal width, one dependency name per cell, sorted by name;
+- Direct dependency updates and advisories table: `Crate`, `Version`, `Warning` columns, same as `check --table`;
+- Hoistable table: `Dependency`, `Source`, `Cnt`, `Details` columns, row types `HOISTABLE`, `ENFORCED`, `SKIPPED`.
 
 ## Installation
 
@@ -107,28 +110,31 @@ cargo undep check [--offline] [--all] [--stale-days DAYS] [--min-publish-age DAY
 | `-h`, `--help` | Print help |
 | `-V`, `--version` | Print version |
 
-Without a command, the tool reports both unused workspace dependencies and hoistable member dependencies. `--fix`, `--build`, and `--allow-dirty` are accepted by `clean`, `hoist`, and `sort`; `check` is read-only and does not accept them. When run from a member directory, `hoist` only processes crates under the current directory.
+Without a command, the tool reports three categories in order: unused workspace dependencies (clean), direct dependency updates and direct security advisories (check), and hoistable member dependencies (hoist). `--fix`, `--build`, and `--allow-dirty` are accepted by `clean`, `hoist`, and `sort`; `check` is read-only and does not accept them. When run from a member directory, `hoist` only processes crates under the current directory.
+
+Text mode prints the three sections in order; table mode (`--table`) prints three tables (unused, direct updates/advisories, hoistable), each preceded by a title, and empty tables are omitted. Tail hints are printed conditionally: `cargo undep clean --fix` when unused dependencies exist, `cargo update` when compatible updates exist, and `cargo undep hoist --fix` when hoistable dependencies exist.
 
 ## Usage examples
 
-### Report both unused and hoistable dependencies
+### Report unused, updatable, and hoistable dependencies
 
 ```text
 $ cargo undep
-No unused workspace dependencies found.
-Hoistable workspace dependencies (24):
-  - anyhow (version = "1.0.102"; 3 declarations)
-      /path/to/conan2-rs/Cargo.toml
-      /path/to/hypervectorscan-rs/hypervectorscan-sys/Cargo.toml
-      /path/to/init-log4rs/Cargo.toml
-  ...
+Unused workspace dependencies (1):
+  - unused-helper (/path/to/Cargo.toml:42)
 
-Skipped dependencies (3):
-  - [default-features conflict] macaddr-ouidb-support: mixed default-features
-  - [default-features conflict] serde: mixed default-features
-  - [version conflict] thiserror: incompatible version requirements `2.0.18` and `1.0.26`
+Direct dependency updates and advisories (2):
+  - demo 1.0.0/^1.0 [COMPATIBLE UPDATE]
+      locked(120 days), compatible: 1.2.0(5 days)
+  - vuln 1.0.0 [VULNERABILITY] RUSTSEC-XXXX-XXXX: Demo vulnerability (patched: >= 1.2.0) [direct]
 
-Run `cargo undep clean --fix` to remove unused dependencies or `cargo undep hoist --fix` to hoist dependencies.
+Hoistable workspace dependencies (1):
+  - anyhow (version = "1.0"; 3 declarations)
+      /path/to/a/Cargo.toml
+
+Run `cargo undep clean --fix` to remove unused dependencies.
+Run `cargo update` to apply compatible updates.
+Run `cargo undep hoist --fix` to hoist dependencies.
 ```
 
 ### Check and remove unused workspace dependencies
@@ -234,16 +240,28 @@ $ cargo undep check --table
  missing    1.0.0    [METADATA] not cached (offline)
 ```
 
-The no-command overview also supports `--table`:
+The no-command overview also supports `--table`, printing three tables:
 
 ```text
 $ cargo undep --table
- Kind        Dependency        Source                              Declarations  Details
-────────────────────────────────────────────────────────────────────────────────────────────────────────────
- HOISTABLE   anyhow            version = "1.0.102"                 3             /path/to/a/Cargo.toml; /path/to/b/Cargo.toml; ...
- UNUSED      unused-helper     -                                   -             /path/to/Cargo.toml:45
- SKIPPED     thiserror         version conflict                    2             incompatible version requirements `2.0.18` and `1.0.26`
+**Unused workspace dependencies**
+────────────────────────────────
+  unused-helper    shared
+
+**Direct dependency updates and advisories**
+────────────────────────────────────────────
+  Crate      Version     Warning
+  ─────────────────────────────────────────────────────────
+  demo       1.0.0/^1.0  [VULNERABILITY] RUSTSEC-2024-0001: ... [direct]; COMPATIBLE UPDATE
+
+**Hoistable workspace dependencies**
+────────────────────────────────────
+  Dependency   Source    Cnt  Details
+  ─────────────────────────────────────────────────────────────
+  anyhow       1.0       3             Cargo.toml
 ```
+
+Empty tables are omitted. Table titles are bold and centered; a blank line separates tables. Tail hints are printed conditionally: `cargo undep clean --fix` when unused dependencies exist, `cargo update` when compatible updates exist, and `cargo undep hoist --fix` when hoistable dependencies exist.
 
 ### Sorting transforms tables like this
 

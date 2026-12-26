@@ -30,7 +30,10 @@
 
 ### 紧凑表格输出（`--table`）
 
-`--table` 会把无命令的报告和 `check` 输出切换为紧凑的 `comfy-table` 表格：仅表头下方一条分隔线，没有竖线和外框，单元格使用单空格 padding。`check` 表格只保留 `Crate`、`Version`、`Warning` 三列，同一 crate/version 的所有发现与状态信息都会整合进 `Warning` 单元格。表格行按类别优先级排序：漏洞/unsound/yanked、受限许可证、停止维护、其他许可证问题、破坏性更新、requirement 更新、兼容更新、过期、已是最新、MSRV、其他通知，最后是跳过/不可用；同一类别内按 crate 名（不区分大小写）和版本排序。`Warning` 单元格内的多条警告也按相同类别顺序排列，依赖的年龄/版本详情紧随对应状态标签。文本模式与表格模式报告相同的 crate、发现、状态与详情，只是表现形式不同。分组文本报告中，`License findings` 和 `License changes` 条目按风险优先级（受限、弱 copyleft、缺失、无法识别/无效、license-file/allowed）再按 crate 名和版本排序；依赖章节保持按 crate 名和版本排序。发布不足 `--min-publish-age` 天的版本（对应 Cargo 1.100 的 `registry.global-min-publish-age` 冷却机制；命令行选项会覆盖 Cargo 配置，未配置时回退到 `3`）会被忽略，不作为更新目标，也不会产生版本/年龄提示、breaking 备注、MSRV 发现或许可证变更；`--min-publish-age 0`（或 Cargo 配置 `"0"`）可禁用该过滤。当锁定版本与最新版本相同时，只有该发布已过期（超过 `--stale-days`）才报告依赖；新鲜且已是最新的依赖在两种格式中都会被省略。如果只有更新的 prerelease，则忽略该 prerelease 更新（不报告依赖告警或通知）。其他分类的发现（安全公告、许可证、MSRV、跳过数据）仍会出现在报告中；如果没有任何剩余行，表格会输出 `OK: no findings`。对于直接依赖，版本显示为 `locked/requirement`（例如 `0.1.17/0.1`）；如果 requirement 与锁定版本精确相等（带或不带前导 `=`），则只显示 `0.1.17`。详情中不再重复 `requirement: ...`。无命令表格包含 `Kind`、`Dependency`、`Source`、`Declarations`、`Details` 列，行类别为 `UNUSED`、`HOISTABLE`、`ENFORCED`、`SKIPPED` 或 `OK`。仅当 stdout 是终端且 `NO_COLOR` 未设置或为空时启用颜色；每个状态都保留文字标签，颜色不是唯一的信息载体。
+`--table` 会把无命令的报告和 `check` 输出切换为紧凑的 `comfy-table` 表格：仅表头下方一条分隔线，没有竖线和外框，单元格使用单空格 padding。`check` 表格只保留 `Crate`、`Version`、`Warning` 三列，同一 crate/version 的所有发现与状态信息都会整合进 `Warning` 单元格。表格行按类别优先级排序：漏洞/unsound/yanked、受限许可证、停止维护、其他许可证问题、破坏性更新、requirement 更新、兼容更新、过期、已是最新、MSRV、其他通知，最后是跳过/不可用；同一类别内按 crate 名（不区分大小写）和版本排序。`Warning` 单元格内的多条警告也按相同类别顺序排列，依赖的年龄/版本详情紧随对应状态标签。文本模式与表格模式报告相同的 crate、发现、状态与详情，只是表现形式不同。分组文本报告中，`License findings` 和 `License changes` 条目按风险优先级（受限、弱 copyleft、缺失、无法识别/无效、license-file/allowed）再按 crate 名和版本排序；依赖章节保持按 crate 名和版本排序。发布不足 `--min-publish-age` 天的版本（对应 Cargo 1.100 的 `registry.global-min-publish-age` 冷却机制；命令行选项会覆盖 Cargo 配置，未配置时回退到 `3`）会被忽略，不作为更新目标，也不会产生版本/年龄提示、breaking 备注、MSRV 发现或许可证变更；`--min-publish-age 0`（或 Cargo 配置 `"0"`）可禁用该过滤。当锁定版本与最新版本相同时，只有该发布已过期（超过 `--stale-days`）才报告依赖；新鲜且已是最新的依赖在两种格式中都会被省略。如果只有更新的 prerelease，则忽略该 prerelease 更新（不报告依赖告警或通知）。其他分类的发现（安全公告、许可证、MSRV、跳过数据）仍会出现在报告中；如果没有任何剩余行，表格会输出 `OK: no findings`。对于直接依赖，版本显示为 `locked/requirement`（例如 `0.1.17/0.1`）；如果 requirement 与锁定版本精确相等（带或不带前导 `=`），则只显示 `0.1.17`。详情中不再重复 `requirement: ...`。无命令表格输出为三个表格，顺序与文本相同（未用依赖 → 直接依赖更新与公告 → 可提升依赖），每个表格前有标题名称，空表格不显示：
+- 未用依赖表：无表头，按终端宽度自动分多列，每个 cell 仅一个依赖名称，按名称排序；
+- 直接依赖更新与公告表：`Crate`、`Version`、`Warning` 三列，与 `check --table` 相同；
+- 可提升依赖表：`Dependency`、`Source`、`Cnt`、`Details` 四列，行类型为 `HOISTABLE`、`ENFORCED`、`SKIPPED`。
 
 ## 安装
 
@@ -107,30 +110,33 @@ cargo undep check [--offline] [--all] [--stale-days DAYS] [--min-publish-age DAY
 | `-h`, `--help` | 打印帮助 |
 | `-V`, `--version` | 打印版本 |
 
-不指定命令时，工具同时报告无用的工作区依赖和可提升的成员依赖。`--fix`、`--build`、`--allow-dirty` 由 `clean`、`hoist`、`sort` 接受；`check` 是只读命令，不接受这些参数。在非工作区根目录运行 `hoist` 时，只处理当前目录下的 crate。
+不指定命令时，工具按顺序同时报告三类信息：工作区无用依赖（clean）、需要更新的直接依赖及直接依赖的安全公告（check）、可以提升的成员依赖（hoist）。`--fix`、`--build`、`--allow-dirty` 由 `clean`、`hoist`、`sort` 接受；`check` 是只读命令，不接受这些参数。在非工作区根目录运行 `hoist` 时，只处理当前目录下的 crate。
+
+文本模式按顺序输出三个部分；表格模式（`--table`）输出三个表格（无用依赖表、直接依赖更新与公告表、可提升依赖表），空表格不显示。每个表格前有标题名称。末尾按条件给出提示：有无用依赖时提示 `cargo undep clean --fix`，有兼容更新时提示 `cargo update`，有可提升依赖时提示 `cargo undep hoist --fix`。
 
 ## 用法示例
 
-### 同时报告无用依赖和可提升依赖
+### 同时报告无用依赖、可更新依赖和可提升依赖
 
 以下输出保留工具实际的英文输出。
 
 ```text
 $ cargo undep
-No unused workspace dependencies found.
-Hoistable workspace dependencies (24):
-  - anyhow (version = "1.0.102"; 3 declarations)
-      /path/to/conan2-rs/Cargo.toml
-      /path/to/hypervectorscan-rs/hypervectorscan-sys/Cargo.toml
-      /path/to/init-log4rs/Cargo.toml
-  ...
+Unused workspace dependencies (1):
+  - unused-helper (/path/to/Cargo.toml:42)
 
-Skipped dependencies (3):
-  - [default-features conflict] macaddr-ouidb-support: mixed default-features
-  - [default-features conflict] serde: mixed default-features
-  - [version conflict] thiserror: incompatible version requirements `2.0.18` and `1.0.26`
+Direct dependency updates and advisories (2):
+  - demo 1.0.0/^1.0 [COMPATIBLE UPDATE]
+      locked(120 days), compatible: 1.2.0(5 days)
+  - vuln 1.0.0 [VULNERABILITY] RUSTSEC-XXXX-XXXX: Demo vulnerability (patched: >= 1.2.0) [direct]
 
-Run `cargo undep clean --fix` to remove unused dependencies or `cargo undep hoist --fix` to hoist dependencies.
+Hoistable workspace dependencies (1):
+  - anyhow (version = "1.0"; 3 declarations)
+      /path/to/a/Cargo.toml
+
+Run `cargo undep clean --fix` to remove unused dependencies.
+Run `cargo update` to apply compatible updates.
+Run `cargo undep hoist --fix` to hoist dependencies.
 ```
 
 ### 只检测无用依赖
@@ -244,16 +250,28 @@ $ cargo undep check --table
  missing    1.0.0    [METADATA] not cached (offline)
 ```
 
-无命令概览同样支持 `--table`：
+无命令概览同样支持 `--table`，输出三个表格：
 
 ```text
 $ cargo undep --table
- Kind        Dependency        Source                              Declarations  Details
-────────────────────────────────────────────────────────────────────────────────────────────────────────────
- HOISTABLE   anyhow            version = "1.0.102"                 3             /path/to/a/Cargo.toml; /path/to/b/Cargo.toml; ...
- UNUSED      unused-helper     -                                   -             /path/to/Cargo.toml:45
- SKIPPED     thiserror         version conflict                    2             incompatible version requirements `2.0.18` and `1.0.26`
+**未用依赖**
+────────────────────────────────
+  unused-helper    shared
+
+**直接依赖更新与公告**
+────────────────────────────────────────────
+  Crate      Version     Warning
+  ─────────────────────────────────────────────────────────
+  demo       1.0.0/^1.0  [VULNERABILITY] RUSTSEC-2024-0001: ... [direct]; COMPATIBLE UPDATE
+
+**可提升依赖**
+────────────────────────────────────
+  Dependency   Source    Cnt  Details
+  ─────────────────────────────────────────────────────────────
+  anyhow       1.0       3             Cargo.toml
 ```
+
+空表格不显示。表格标题加粗居中，表格之间用空行分隔。末尾按条件给出提示：有无用依赖时提示 `cargo undep clean --fix`，有兼容更新时提示 `cargo update`，有可提升依赖时提示 `cargo undep hoist --fix`。
 
 ### 排序前后对比
 

@@ -80,7 +80,7 @@ pub fn render(report: &CheckReport, options: &RenderOptions) -> String {
 /// building dependency rows, so the renderer never needs to know the threshold.
 /// Findings from other sections (security, license, MSRV notices, skipped
 /// data) still produce their own rows.
-fn is_quiet_dependency_row(row: &DependencyRow) -> bool {
+pub(crate) fn is_quiet_dependency_row(row: &DependencyRow) -> bool {
     if row.prerelease_only.is_some() {
         return true;
     }
@@ -88,7 +88,7 @@ fn is_quiet_dependency_row(row: &DependencyRow) -> bool {
     locked_is_latest && !row.current_stale && !row.latest_stale
 }
 
-fn display_status_label(row: &DependencyRow) -> &'static str {
+pub(crate) fn display_status_label(row: &DependencyRow) -> &'static str {
     if !row.current_yanked
         && row.status == UpdateStatus::UpToDate
         && (row.current_stale || row.latest_stale)
@@ -131,7 +131,7 @@ fn age_days_label(age: Option<i64>) -> String {
     age.map(days_label).unwrap_or_else(|| "unknown".to_string())
 }
 
-fn dependency_info(row: &DependencyRow, verbose: bool) -> Vec<String> {
+pub(crate) fn dependency_info(row: &DependencyRow, verbose: bool) -> Vec<String> {
     let mut info = Vec::new();
     let current = &row.current;
     let latest_overall = row.latest_overall.as_ref();
@@ -179,7 +179,7 @@ fn dependency_info(row: &DependencyRow, verbose: bool) -> Vec<String> {
     info
 }
 
-fn version_with_requirement(version: &str, requirement: Option<&str>) -> String {
+pub(crate) fn version_with_requirement(version: &str, requirement: Option<&str>) -> String {
     let Some(requirement) = requirement else {
         return version.to_string();
     };
@@ -195,7 +195,7 @@ fn version_with_requirement(version: &str, requirement: Option<&str>) -> String 
     }
 }
 
-fn table_version_label(
+pub(crate) fn table_version_label(
     crate_name: &str,
     version: &str,
     requirements: &[(String, String, String)],
@@ -285,7 +285,7 @@ fn scope_label(direct: bool) -> &'static str {
     if direct { "direct" } else { "transitive" }
 }
 
-fn security_warning_body(finding: &SecurityFinding) -> String {
+pub(crate) fn security_warning_body(finding: &SecurityFinding) -> String {
     let scope = scope_label(finding.direct);
     if finding.kind == SecurityKind::Unmaintained {
         return scope.to_string();
