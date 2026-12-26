@@ -1188,7 +1188,7 @@ checksum = "4444444444444444444444444444444444444444444444444444444444444444"
         assert!(!table.contains('\x1b'));
         assert!(table.contains("[UNMAINTAINED] RUSTSEC-2024-0002: direct"));
         assert!(!table.contains("Demo unmaintained"));
-        assert!(text.contains("[UNMAINTAINED] RUSTSEC-2024-0002 demo 1.0.0: direct"));
+        assert!(text.contains("[UNMAINTAINED] [RUSTSEC-2024-0002](https://rustsec.org/advisories/RUSTSEC-2024-0002.html) demo 1.0.0: direct"));
         assert!(!text.contains("Demo unmaintained"));
 
         assert_eq!(fs::read(&manifest_path).unwrap(), manifest_before);

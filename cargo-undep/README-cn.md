@@ -128,7 +128,7 @@ Unused workspace dependencies (1):
 Direct dependency updates and advisories (2):
   - demo 1.0.0/^1.0 [COMPATIBLE UPDATE]
       locked(120 days), compatible: 1.2.0(5 days)
-  - vuln 1.0.0 [VULNERABILITY] RUSTSEC-XXXX-XXXX: Demo vulnerability (patched: >= 1.2.0) [direct]
+  - vuln 1.0.0 [VULNERABILITY] [RUSTSEC-XXXX-XXXX](https://rustsec.org/advisories/RUSTSEC-XXXX-XXXX.html): Demo vulnerability (patched: >= 1.2.0) [direct]
 
 Hoistable workspace dependencies (1):
   - anyhow (version = "1.0"; 3 declarations)
@@ -219,7 +219,7 @@ Cache: /path/to/cache
 Checked 42 crates.io packages; no files modified.
 
 Security (1)
-  - [VULNERABILITY] RUSTSEC-2024-0001 demo 1.0.0 Demo vulnerability (patched: >= 1.2.0) [direct]
+  - [VULNERABILITY] [RUSTSEC-2024-0001](https://rustsec.org/advisories/RUSTSEC-2024-0001.html) demo 1.0.0 Demo vulnerability (patched: >= 1.2.0) [direct]
 
 License findings (1)
   - [RESTRICTED] gpl-crate 1.0.0 (GPL-3.0); direct
@@ -448,7 +448,7 @@ global-min-publish-age = "7 days"
 
 #### RUSTSEC 安全公告
 
-安全公告扫描覆盖 `Cargo.lock` 中的每个非 path 包，报告 RUSTSEC 的 vulnerability、unsound、unmaintained、informational 通知，以及被 yanked 的锁定版本。公告数据从缓存的 `advisory-db` 目录加载（TTL 跟随 `--cache-max-age`；在线且缓存过期时从 RUSTSEC 公告数据库刷新）。数据库不可用时检查仍会完成，并在 `Skipped / unavailable` 中记录跳过原因。
+安全公告扫描覆盖 `Cargo.lock` 中的每个非 path 包，报告 RUSTSEC 的 vulnerability、unsound、unmaintained、informational 通知，以及被 yanked 的锁定版本。公告数据从缓存的 `advisory-db` 目录加载（TTL 跟随 `--cache-max-age`；在线且缓存过期时从 RUSTSEC 公告数据库刷新）。数据库不可用时检查仍会完成，并在 `Skipped / unavailable` 中记录跳过原因。文本模式下公告 ID 会直接输出为 Markdown 链接（`[RUSTSEC-YYYY-NNNN](https://rustsec.org/advisories/RUSTSEC-YYYY-NNNN.html)`）；启用颜色的表格模式则显示为可点击的 OSC 8 超链接，且不影响列宽计算。
 
 #### 许可证策略
 
