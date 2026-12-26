@@ -298,6 +298,43 @@ pub(crate) fn security_warning_body(finding: &SecurityFinding) -> String {
     format!("{}{patched} [{scope}]", finding.title)
 }
 
+/// Format a RUSTSEC advisory ID as a Markdown link for text output.
+pub(crate) fn rustsec_advisory_link(id: &str) -> String {
+    if id.starts_with("RUSTSEC-") {
+        format!("[{id}](https://rustsec.org/advisories/{id}.html)")
+    } else {
+        id.to_string()
+    }
+}
+
+/// Wrap RUSTSEC advisory IDs in OSC 8 terminal hyperlinks.
+///
+/// Applied after table layout so the invisible escape sequences do not affect
+/// column width calculations.
+pub(crate) fn hyperlink_rustsec_ids(text: &str) -> String {
+    const PREFIX: &str = "RUSTSEC-";
+    let mut out = String::with_capacity(text.len());
+    let mut remaining = text;
+    while let Some(pos) = remaining.find(PREFIX) {
+        out.push_str(&remaining[..pos]);
+        let after_prefix = &remaining[pos + PREFIX.len()..];
+        let id_len = after_prefix
+            .char_indices()
+            .take_while(|(_, ch)| ch.is_ascii_alphanumeric() || *ch == '-')
+            .map(|(idx, ch)| idx + ch.len_utf8())
+            .last()
+            .unwrap_or(0);
+        let end = pos + PREFIX.len() + id_len;
+        let id = &remaining[pos..end];
+        out.push_str(&format!(
+            "\x1b]8;;https://rustsec.org/advisories/{id}.html\x1b\\{id}\x1b]8;;\x1b\\"
+        ));
+        remaining = &remaining[end..];
+    }
+    out.push_str(remaining);
+    out
+}
+
 fn license_warning_body(finding: &LicenseFinding) -> String {
     let scope = scope_label(finding.direct);
     if finding.detail.is_empty() {
@@ -330,7 +367,7 @@ pub fn render_text(report: &CheckReport, options: &RenderOptions) -> String {
             let id = if finding.id.is_empty() {
                 String::new()
             } else {
-                format!(" {}", finding.id)
+                format!(" {}", rustsec_advisory_link(&finding.id))
             };
             let body = security_warning_body(finding);
             let _ = writeln!(
@@ -909,7 +946,13 @@ pub fn render_table(report: &CheckReport, options: &RenderOptions) -> String {
         }
     }
 
-    let _ = writeln!(out, "{table}");
+    let table_text = table.to_string();
+    let table_text = if use_color {
+        hyperlink_rustsec_ids(&table_text)
+    } else {
+        table_text
+    };
+    let _ = writeln!(out, "{table_text}");
     out
 }
 
@@ -1021,13 +1064,28 @@ mod tests {
         let mut chars = text.chars().peekable();
         while let Some(ch) = chars.next() {
             if ch == '\x1b' {
-                if chars.peek() == Some(&'[') {
-                    chars.next();
-                    for next in chars.by_ref() {
-                        if next == 'm' {
-                            break;
+                match chars.peek() {
+                    Some('[') => {
+                        chars.next();
+                        for next in chars.by_ref() {
+                            if next == 'm' {
+                                break;
+                            }
                         }
                     }
+                    Some(']') => {
+                        chars.next();
+                        while let Some(next) = chars.next() {
+                            if next == '\x07' {
+                                break;
+                            }
+                            if next == '\x1b' && chars.peek() == Some(&'\\') {
+                                chars.next();
+                                break;
+                            }
+                        }
+                    }
+                    _ => {}
                 }
             } else {
                 result.push(ch);
@@ -1057,7 +1115,7 @@ mod tests {
         );
         assert!(!text.contains('\x1b'));
         assert!(text.contains("Security (2)"));
-        assert!(text.contains("[VULNERABILITY] RUSTSEC-2024-0001 demo 1.0.0"));
+        assert!(text.contains("[VULNERABILITY] [RUSTSEC-2024-0001](https://rustsec.org/advisories/RUSTSEC-2024-0001.html) demo 1.0.0"));
         assert!(text.contains("[YANKED] old 0.1.0"));
         assert!(text.contains("[RESTRICTED] gpl-crate 1.0.0 (GPL-3.0); transitive"));
         assert!(!text.contains("strong copyleft"));
@@ -1103,7 +1161,9 @@ mod tests {
             .lines()
             .find(|line| line.contains("ttf-parser"))
             .unwrap();
-        assert!(text_line.contains("[UNMAINTAINED] RUSTSEC-2026-0192 ttf-parser 0.5.0: direct"));
+        assert!(text_line.contains(
+            "[UNMAINTAINED] [RUSTSEC-2026-0192](https://rustsec.org/advisories/RUSTSEC-2026-0192.html) ttf-parser 0.5.0: direct"
+        ));
         assert!(table_line.contains("[UNMAINTAINED] RUSTSEC-2026-0192: direct"));
         for line in [text_line, table_line] {
             assert!(!line.contains("is unmaintained"));
@@ -1397,6 +1457,9 @@ mod tests {
             },
         );
         assert!(colored.contains("\x1b["));
+        assert!(colored.contains(
+            "\x1b]8;;https://rustsec.org/advisories/RUSTSEC-2024-0001.html\x1b\\RUSTSEC-2024-0001\x1b]8;;\x1b\\"
+        ));
         let plain = render_table(
             &report,
             &RenderOptions {
@@ -1406,7 +1469,22 @@ mod tests {
             },
         );
         assert!(!plain.contains('\x1b'));
+        assert!(!plain.contains("rustsec.org"));
         assert_eq!(strip_ansi(&colored), plain);
+    }
+
+    #[test]
+    fn rustsec_advisory_ids_render_as_links() {
+        assert_eq!(
+            rustsec_advisory_link("RUSTSEC-2026-0192"),
+            "[RUSTSEC-2026-0192](https://rustsec.org/advisories/RUSTSEC-2026-0192.html)"
+        );
+        assert_eq!(rustsec_advisory_link("CVE-2024-0001"), "CVE-2024-0001");
+        assert_eq!(
+            hyperlink_rustsec_ids("[VULNERABILITY] RUSTSEC-2026-0192: demo"),
+            "[VULNERABILITY] \x1b]8;;https://rustsec.org/advisories/RUSTSEC-2026-0192.html\x1b\\RUSTSEC-2026-0192\x1b]8;;\x1b\\: demo"
+        );
+        assert_eq!(hyperlink_rustsec_ids("plain text"), "plain text");
     }
 
     #[test]

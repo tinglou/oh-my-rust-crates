@@ -126,7 +126,7 @@ Unused workspace dependencies (1):
 Direct dependency updates and advisories (2):
   - demo 1.0.0/^1.0 [COMPATIBLE UPDATE]
       locked(120 days), compatible: 1.2.0(5 days)
-  - vuln 1.0.0 [VULNERABILITY] RUSTSEC-XXXX-XXXX: Demo vulnerability (patched: >= 1.2.0) [direct]
+  - vuln 1.0.0 [VULNERABILITY] [RUSTSEC-XXXX-XXXX](https://rustsec.org/advisories/RUSTSEC-XXXX-XXXX.html): Demo vulnerability (patched: >= 1.2.0) [direct]
 
 Hoistable workspace dependencies (1):
   - anyhow (version = "1.0"; 3 declarations)
@@ -209,7 +209,7 @@ Cache: /path/to/cache
 Checked 42 crates.io packages; no files modified.
 
 Security (1)
-  - [VULNERABILITY] RUSTSEC-2024-0001 demo 1.0.0 Demo vulnerability (patched: >= 1.2.0) [direct]
+  - [VULNERABILITY] [RUSTSEC-2024-0001](https://rustsec.org/advisories/RUSTSEC-2024-0001.html) demo 1.0.0 Demo vulnerability (patched: >= 1.2.0) [direct]
 
 License findings (1)
   - [RESTRICTED] gpl-crate 1.0.0 (GPL-3.0); direct
@@ -438,7 +438,7 @@ With the default `--stale-days 365` (or a custom value), a release older than th
 
 #### RUSTSEC advisories
 
-The advisory sweep covers every non-path package in `Cargo.lock` and reports RUSTSEC vulnerability, unsound, unmaintained, and informational notices, plus yanked locked versions. Advisory data is loaded from the cached `advisory-db` checkout (TTL derived from `--cache-max-age`, refreshed from the RUSTSEC advisory database when online and stale). If the database is unavailable, the report still completes and records the skip reason under `Skipped / unavailable`.
+The advisory sweep covers every non-path package in `Cargo.lock` and reports RUSTSEC vulnerability, unsound, unmaintained, and informational notices, plus yanked locked versions. Advisory data is loaded from the cached `advisory-db` checkout (TTL derived from `--cache-max-age`, refreshed from the RUSTSEC advisory database when online and stale). If the database is unavailable, the report still completes and records the skip reason under `Skipped / unavailable`. In text mode advisory IDs are printed as Markdown links (`[RUSTSEC-YYYY-NNNN](https://rustsec.org/advisories/RUSTSEC-YYYY-NNNN.html)`); in table mode with color enabled they become clickable OSC 8 hyperlinks without affecting column widths.
 
 #### License policy
 

@@ -33,8 +33,9 @@ use check::model::{
 };
 use check::report::{
     color_enabled, dependency_info, display_status_label, header_cell,
-    is_quiet_dependency_row, security_warning_body, styled_cell,
-    table_version_label, version_with_requirement,
+    hyperlink_rustsec_ids, is_quiet_dependency_row, rustsec_advisory_link,
+    security_warning_body, styled_cell, table_version_label,
+    version_with_requirement,
 };
 use cli::{Args, Mode};
 
@@ -189,7 +190,8 @@ fn build_check_entries(check_report: &check::model::CheckReport) -> Vec<CheckEnt
         let text = if finding.id.is_empty() {
             format!("[{}] {} {}", finding.kind.label(), finding.package, body)
         } else {
-            format!("[{}] {} {} {}", finding.kind.label(), finding.id, finding.package, body)
+            let id_text = rustsec_advisory_link(&finding.id);
+            format!("[{}] {id_text} {} {}", finding.kind.label(), finding.package, body)
         };
         entries.push(CheckEntry {
             priority,
@@ -443,7 +445,13 @@ fn render_check_table(entries: &[CheckEntry], use_color: bool) -> String {
         ]);
     }
 
-    format!("{table}\n")
+    let table_text = table.to_string();
+    let table_text = if use_color {
+        hyperlink_rustsec_ids(&table_text)
+    } else {
+        table_text
+    };
+    format!("{table_text}\n")
 }
 
 /// Render the hoist table in table mode: Dependency / Source / Cnt / Details.
@@ -1261,6 +1269,21 @@ shared = "1"
     }
 
     #[test]
+    fn report_all_table_hyperlinks_rustsec_ids_when_color_enabled() {
+        let root = fixture_workspace("table-link");
+        let workspace = workspace::Workspace::load(&root.join("Cargo.toml")).unwrap();
+        let unused = workspace.unused_dependencies().unwrap();
+        let plan = make_hoist_plan();
+        let mut entry = make_entry(0, "vuln", "1.0.0", Tone::RedBold);
+        entry.warning = "[VULNERABILITY] RUSTSEC-2026-0192: Demo vulnerability [direct]".to_string();
+
+        let table = report_all_table(&workspace, &unused, &[entry], &plan, false, true);
+        assert!(table.contains(
+            "\x1b]8;;https://rustsec.org/advisories/RUSTSEC-2026-0192.html\x1b\\RUSTSEC-2026-0192\x1b]8;;\x1b\\"
+        ));
+    }
+
+    #[test]
     fn report_all_table_unused_no_header_and_names_only() {
         let root = fixture_workspace("unused-only");
         let workspace = workspace::Workspace::load(&root.join("Cargo.toml")).unwrap();
@@ -1381,6 +1404,10 @@ shared = "1"
         // Vulnerability (0) before Unmaintained (3) before CompatibleUpdate (7).
         assert_eq!(entries[0].priority, 0);
         assert_eq!(entries[0].name, "vuln-crate");
+        assert_eq!(
+            entries[0].text,
+            "[VULNERABILITY] [RUSTSEC-2024-0001](https://rustsec.org/advisories/RUSTSEC-2024-0001.html) vuln-crate Demo vulnerability (patched: >= 1.2.0) [direct]"
+        );
         assert_eq!(entries[1].priority, 3);
         assert_eq!(entries[1].name, "old-crate");
         assert_eq!(entries[2].priority, 7);
