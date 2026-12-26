@@ -140,7 +140,8 @@ impl RegistryClient {
         };
 
         let mut last_error = String::new();
-        for url in urls {
+        let last_index = urls.len() - 1;
+        for (idx, url) in urls.iter().enumerate() {
             let full_url = format!("{url}/{name}", url = url.trim_end_matches('/'));
             match self.agent.get(&full_url).call() {
                 Ok(mut response) => {
@@ -153,10 +154,18 @@ impl RegistryClient {
                     return Ok((MetadataResult::Found(parsed.into_info()), Some(body)));
                 }
                 Err(ureq::Error::StatusCode(404)) => {
-                    return Ok((MetadataResult::NotFound, None));
+                    if idx == last_index {
+                        return Ok((MetadataResult::NotFound, None));
+                    }
+                    // Mirror returned 404; try the next source (crates.io).
+                    continue;
                 }
                 Err(error) => {
                     last_error = format!("request failed: {error}");
+                    if idx == last_index {
+                        return Err(last_error);
+                    }
+                    continue;
                 }
             }
         }
