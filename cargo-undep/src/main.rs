@@ -685,8 +685,9 @@ fn report_all(workspace: &workspace::Workspace, verbose: bool, table: bool) -> R
     let has_unused = !unused.is_empty();
     let has_compatible_update = entries.iter().any(|e| e.priority == 7); // CompatibleUpdate
     let has_hoistable = !plan.hoisted.is_empty();
+    let has_filtered_check = has_filtered_check_items(&check_report);
 
-    if has_unused || has_compatible_update || has_hoistable {
+    if has_unused || has_compatible_update || has_hoistable || has_filtered_check {
         println!();
         if has_unused {
             println!("Run `cargo undep clean --fix` to remove unused dependencies.");
@@ -697,9 +698,36 @@ fn report_all(workspace: &workspace::Workspace, verbose: bool, table: bool) -> R
         if has_hoistable {
             println!("Run `cargo undep hoist --fix` to hoist dependencies.");
         }
+        if has_filtered_check {
+            println!("Run `cargo undep check` for full check report.");
+        }
     }
 
     Ok(())
+}
+
+/// Whether the default (no-command) overview omitted any check items
+/// compared to a full `cargo undep check` report.
+fn has_filtered_check_items(report: &check::model::CheckReport) -> bool {
+    if !report.transitive.is_empty() {
+        return true;
+    }
+    if !report.license_findings.is_empty() {
+        return true;
+    }
+    if !report.license_changes.is_empty() {
+        return true;
+    }
+    if report.security.iter().any(|f| !f.direct) {
+        return true;
+    }
+    if !report.skipped.is_empty() {
+        return true;
+    }
+    if !report.notices.is_empty() {
+        return true;
+    }
+    false
 }
 
 fn run_clean(
