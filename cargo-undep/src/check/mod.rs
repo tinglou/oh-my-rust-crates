@@ -544,7 +544,7 @@ fn security_kind_rank(kind: SecurityKind) -> u8 {
 fn metadata_detail(result: &MetadataResult) -> Option<String> {
     match result {
         MetadataResult::Found(_) => None,
-        MetadataResult::NotFound => Some("not found on crates.io".to_string()),
+        MetadataResult::NotFound => Some("not found in registry".to_string()),
         MetadataResult::Unavailable(reason) => Some(reason.clone()),
     }
 }
