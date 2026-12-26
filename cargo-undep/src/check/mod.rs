@@ -50,8 +50,7 @@ pub struct CheckOptions {
     /// Ignore updates published fewer than this many days ago. When `None`, read
     /// Cargo's `registry.global-min-publish-age` config and fall back to 3 days.
     pub min_publish_age_days: Option<u64>,
-    /// Reuse a complete local cache without network when its age is below this many days.
-    /// Zero disables automatic offline mode.
+    /// Advisory database cache TTL in days (0 disables auto-offline for advisories).
     pub cache_max_age_days: u64,
     /// Show extra members/requirements details.
     pub verbose: bool,
@@ -129,14 +128,23 @@ pub fn build_report(workspace: &Workspace, options: &CheckOptions) -> Result<Che
     fetch_names.sort();
     fetch_names.dedup();
 
-    let cache_ttl_secs = cache_ttl_secs(options.cache_max_age_days);
-    let cache_snapshot_age_secs = if options.offline || options.cache_max_age_days == 0 {
+    // Metadata cache TTL follows --min-publish-age (whether to re-download crate
+    // metadata). Advisory database TTL follows --cache-max-age.
+    let metadata_cache_ttl_secs = if min_publish_age_secs > 0 {
+        min_publish_age_secs
+    } else {
+        24 * 60 * 60
+    };
+    let cache_snapshot_age_secs = if options.offline || min_publish_age_secs == 0 {
         None
     } else {
-        fresh_cache_snapshot(&cache_dir, &fetch_names, now, cache_ttl_secs)
+        fresh_cache_snapshot(&cache_dir, &fetch_names, now, metadata_cache_ttl_secs)
     };
     let auto_offline = cache_snapshot_age_secs.is_some();
     let offline = options.offline || auto_offline;
+
+    // Advisory database cache TTL follows --cache-max-age.
+    let advisory_db_cache_ttl_secs = cache_ttl_secs(options.cache_max_age_days);
 
     if show_progress && !offline && !fetch_names.is_empty() {
         let count = fetch_names.len();
@@ -144,10 +152,12 @@ pub fn build_report(workspace: &Workspace, options: &CheckOptions) -> Result<Che
         eprintln!("Fetching crates.io metadata for {count} {noun}...");
     }
 
-    let mut client = RegistryClient::new(cache_dir.clone(), offline);
-    if options.cache_max_age_days > 0 {
-        client = client.with_cache_ttl(Duration::from_secs(cache_ttl_secs as u64));
-    }
+    let mut client = RegistryClient::new(
+        cache_dir.clone(),
+        offline,
+        &registry::resolve_crates_io_api_url(&workspace.root_dir),
+    );
+    client = client.with_cache_ttl(Duration::from_secs(metadata_cache_ttl_secs as u64));
     let metadata = client.fetch_many(&fetch_names);
     let packages_checked = metadata
         .values()
@@ -163,7 +173,7 @@ pub fn build_report(workspace: &Workspace, options: &CheckOptions) -> Result<Che
     if show_progress
         && !offline
         && !advisories::cached_database_age_secs(&cache_dir, now)
-            .is_some_and(|age| age <= cache_ttl_secs)
+            .is_some_and(|age| age <= advisory_db_cache_ttl_secs)
     {
         eprintln!("Fetching RUSTSEC advisories...");
     }
@@ -174,7 +184,7 @@ pub fn build_report(workspace: &Workspace, options: &CheckOptions) -> Result<Che
         offline,
         now,
         &direct_names,
-        cache_ttl_secs,
+        advisory_db_cache_ttl_secs,
     );
     let advisory_db = advisory.status;
     let mut security = advisory.findings;
