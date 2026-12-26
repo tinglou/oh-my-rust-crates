@@ -155,7 +155,10 @@ pub fn build_report(workspace: &Workspace, options: &CheckOptions) -> Result<Che
     let mut client = RegistryClient::new(
         cache_dir.clone(),
         offline,
-        &registry::resolve_crates_io_api_url(&workspace.root_dir),
+        &registry::resolve_crates_io_api_url(
+            &workspace.root_dir,
+            registry::cargo_home_dir().as_deref(),
+        ),
     );
     client = client.with_cache_ttl(Duration::from_secs(metadata_cache_ttl_secs as u64));
     let metadata = client.fetch_many(&fetch_names);

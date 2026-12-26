@@ -128,20 +128,39 @@ impl RegistryClient {
     }
 
     fn fetch_remote(&self, name: &str) -> Result<(MetadataResult, Option<String>), String> {
-        let url = format!("{}/{name}", self.base_url.trim_end_matches('/'));
-        match self.agent.get(&url).call() {
-            Ok(mut response) => {
-                let body = response
-                    .body_mut()
-                    .read_to_string()
-                    .map_err(|error| format!("failed to read response: {error}"))?;
-                let parsed: ApiCrate = serde_json::from_str(&body)
-                    .map_err(|error| format!("invalid metadata: {error}"))?;
-                Ok((MetadataResult::Found(parsed.into_info()), Some(body)))
+        let urls: Vec<String> = if self.base_url.trim_end_matches('/') == DEFAULT_CRATES_IO_API
+            .trim_end_matches('/')
+        {
+            vec![DEFAULT_CRATES_IO_API.to_string()]
+        } else {
+            vec![
+                self.base_url.clone(),
+                DEFAULT_CRATES_IO_API.to_string(),
+            ]
+        };
+
+        let mut last_error = String::new();
+        for url in urls {
+            let full_url = format!("{url}/{name}", url = url.trim_end_matches('/'));
+            match self.agent.get(&full_url).call() {
+                Ok(mut response) => {
+                    let body = response
+                        .body_mut()
+                        .read_to_string()
+                        .map_err(|error| format!("failed to read response: {error}"))?;
+                    let parsed: ApiCrate = serde_json::from_str(&body)
+                        .map_err(|error| format!("invalid metadata: {error}"))?;
+                    return Ok((MetadataResult::Found(parsed.into_info()), Some(body)));
+                }
+                Err(ureq::Error::StatusCode(404)) => {
+                    return Ok((MetadataResult::NotFound, None));
+                }
+                Err(error) => {
+                    last_error = format!("request failed: {error}");
+                }
             }
-            Err(ureq::Error::StatusCode(404)) => Ok((MetadataResult::NotFound, None)),
-            Err(error) => Err(format!("request failed: {error}")),
         }
+        Err(last_error)
     }
 
     /// Fetch metadata for many crates, deduplicating names and using a small worker pool.
@@ -281,12 +300,14 @@ fn non_empty(value: Option<String>) -> Option<String> {
 /// If `[source.crates-io].replace-with` names another source and that source has
 /// a `registry` URL, the registry URL is used as the API base (appended with
 /// `/api/v1/crates`). Otherwise the official crates.io API is returned.
-pub fn resolve_crates_io_api_url(workspace_root: &Path) -> String {
-    let cargo_home = cargo_home_dir();
+pub fn resolve_crates_io_api_url(
+    workspace_root: &Path,
+    cargo_home: Option<&Path>,
+) -> String {
     let mut replace_with: Option<String> = None;
     let mut registries: Vec<(String, String)> = Vec::new(); // (source_name, registry_url)
 
-    if let Some(home) = &cargo_home {
+    if let Some(home) = cargo_home {
         load_source_config(home, &mut replace_with, &mut registries);
     }
     let mut ancestors: Vec<&Path> = workspace_root.ancestors().collect();
@@ -300,14 +321,30 @@ pub fn resolve_crates_io_api_url(workspace_root: &Path) -> String {
     // Last definition wins (workspace-local overrides CARGO_HOME).
     for (name, registry) in registries.iter().rev() {
         if name == &source_name {
-            let base = registry.trim_end_matches('/');
+            let base = strip_sparse_scheme(registry);
+            let base = base.trim_end_matches('/');
             return format!("{base}/api/v1/crates");
         }
     }
     DEFAULT_CRATES_IO_API.to_string()
 }
 
-fn cargo_home_dir() -> Option<PathBuf> {
+/// Strip Cargo's `sparse+` URL scheme prefix so the result is a plain
+/// `https://`/`http://` URL that HTTP clients (e.g. `ureq`) can use.
+///
+/// Cargo's sparse registry URLs look like `sparse+https://mirror.example.com/`,
+/// but the actual HTTP API is served at `https://mirror.example.com/`.
+fn strip_sparse_scheme(url: &str) -> String {
+    if let Some(rest) = url.strip_prefix("sparse+https://") {
+        return format!("https://{rest}");
+    }
+    if let Some(rest) = url.strip_prefix("sparse+http://") {
+        return format!("http://{rest}");
+    }
+    url.to_string()
+}
+
+pub(crate) fn cargo_home_dir() -> Option<PathBuf> {
     if let Some(value) = std::env::var_os("CARGO_HOME")
         && !value.is_empty()
     {
@@ -474,7 +511,6 @@ mod tests {
     fn resolve_api_url_uses_mirror_when_configured() {
         let base = temp_cache("mirror-url");
         let cargo_home = base.join("cargo-home");
-        unsafe { std::env::set_var("CARGO_HOME", &cargo_home) };
         let workspace = base.join("workspace");
         fs::create_dir_all(&workspace).unwrap();
 
@@ -487,12 +523,11 @@ registry = "https://mirrors.ustc.edu.cn/crates.io-index"
 "#,
         );
 
-        let url = resolve_crates_io_api_url(&workspace);
+        let url = resolve_crates_io_api_url(&workspace, Some(&cargo_home));
         assert_eq!(
             url,
             "https://mirrors.ustc.edu.cn/crates.io-index/api/v1/crates"
         );
-        unsafe { std::env::remove_var("CARGO_HOME") };
         let _ = fs::remove_dir_all(&base);
     }
 
@@ -500,14 +535,12 @@ registry = "https://mirrors.ustc.edu.cn/crates.io-index"
     fn resolve_api_url_defaults_to_crates_io_without_mirror() {
         let base = temp_cache("no-mirror");
         let cargo_home = base.join("cargo-home");
-        unsafe { std::env::set_var("CARGO_HOME", &cargo_home) };
         let workspace = base.join("workspace");
         fs::create_dir_all(&workspace).unwrap();
 
         // No config at all -> default crates.io API.
-        let url = resolve_crates_io_api_url(&workspace);
+        let url = resolve_crates_io_api_url(&workspace, Some(&cargo_home));
         assert_eq!(url, DEFAULT_CRATES_IO_API);
-        unsafe { std::env::remove_var("CARGO_HOME") };
         let _ = fs::remove_dir_all(&base);
     }
 
@@ -515,7 +548,6 @@ registry = "https://mirrors.ustc.edu.cn/crates.io-index"
     fn resolve_api_url_local_config_overrides_cargo_home() {
         let base = temp_cache("local-overrides");
         let cargo_home = base.join("cargo-home");
-        unsafe { std::env::set_var("CARGO_HOME", &cargo_home) };
         let workspace = base.join("workspace");
         fs::create_dir_all(&workspace).unwrap();
 
@@ -537,13 +569,28 @@ registry = "https://local-mirror.example.com"
         );
 
         // Workspace-local config takes precedence over CARGO_HOME.
-        let url = resolve_crates_io_api_url(&workspace);
+        let url = resolve_crates_io_api_url(&workspace, Some(&cargo_home));
         assert_eq!(
             url,
             "https://local-mirror.example.com/api/v1/crates"
         );
-        unsafe { std::env::remove_var("CARGO_HOME") };
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn strip_sparse_scheme_removes_prefix() {
+        assert_eq!(
+            strip_sparse_scheme("sparse+https://rsproxy.cn/index/"),
+            "https://rsproxy.cn/index/"
+        );
+        assert_eq!(
+            strip_sparse_scheme("sparse+http://mirror.example.com/"),
+            "http://mirror.example.com/"
+        );
+        assert_eq!(
+            strip_sparse_scheme("https://crates.io/index/"),
+            "https://crates.io/index/"
+        );
     }
 
     fn write(path: &Path, contents: &str) {
