@@ -112,7 +112,7 @@ cargo undep check [--offline] [--all] [--stale-days DAYS] [--min-publish-age DAY
 
 Without a command, the tool reports three categories in order: unused workspace dependencies (clean), direct dependency updates and direct security advisories (check), and hoistable member dependencies (hoist). `--fix`, `--build`, and `--allow-dirty` are accepted by `clean`, `hoist`, and `sort`; `check` is read-only and does not accept them. When run from a member directory, `hoist` only processes crates under the current directory.
 
-Text mode prints the three sections in order; table mode (`--table`) prints three tables (unused, direct updates/advisories, hoistable), each preceded by a title, and empty tables are omitted. Tail hints are printed conditionally: `cargo undep clean --fix` when unused dependencies exist, `cargo update` when compatible updates exist, and `cargo undep hoist --fix` when hoistable dependencies exist.
+Text mode prints the three sections in order; table mode (`--table`) prints three tables (unused, direct updates/advisories, hoistable), each preceded by a title, and empty tables are omitted. Tail hints are printed conditionally: `cargo undep clean --fix` when unused dependencies exist, `cargo update` when compatible updates exist, `cargo undep hoist --fix` when hoistable dependencies exist, and `cargo undep check` for the full check report when some check items were filtered out.
 
 ## Usage examples
 
@@ -261,7 +261,7 @@ $ cargo undep --table
   anyhow       1.0       3             Cargo.toml
 ```
 
-Empty tables are omitted. Table titles are bold and centered; a blank line separates tables. Tail hints are printed conditionally: `cargo undep clean --fix` when unused dependencies exist, `cargo update` when compatible updates exist, and `cargo undep hoist --fix` when hoistable dependencies exist.
+Empty tables are omitted. Table titles are bold and centered; a blank line separates tables. Tail hints are printed conditionally: `cargo undep clean --fix` when unused dependencies exist, `cargo update` when compatible updates exist, `cargo undep hoist --fix` when hoistable dependencies exist, and `cargo undep check` for the full check report when some check items were filtered out.
 
 ### Sorting transforms tables like this
 

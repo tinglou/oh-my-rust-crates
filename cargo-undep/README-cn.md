@@ -112,7 +112,7 @@ cargo undep check [--offline] [--all] [--stale-days DAYS] [--min-publish-age DAY
 
 不指定命令时，工具按顺序同时报告三类信息：工作区无用依赖（clean）、需要更新的直接依赖及直接依赖的安全公告（check）、可以提升的成员依赖（hoist）。`--fix`、`--build`、`--allow-dirty` 由 `clean`、`hoist`、`sort` 接受；`check` 是只读命令，不接受这些参数。在非工作区根目录运行 `hoist` 时，只处理当前目录下的 crate。
 
-文本模式按顺序输出三个部分；表格模式（`--table`）输出三个表格（无用依赖表、直接依赖更新与公告表、可提升依赖表），空表格不显示。每个表格前有标题名称。末尾按条件给出提示：有无用依赖时提示 `cargo undep clean --fix`，有兼容更新时提示 `cargo update`，有可提升依赖时提示 `cargo undep hoist --fix`。
+文本模式按顺序输出三个部分；表格模式（`--table`）输出三个表格（无用依赖表、直接依赖更新与公告表、可提升依赖表），空表格不显示。每个表格前有标题名称。末尾按条件给出提示：有无用依赖时提示 `cargo undep clean --fix`，有兼容更新时提示 `cargo update`，有可提升依赖时提示 `cargo undep hoist --fix`，有过滤的检查项时提示 `cargo undep check` 查看完整列表。
 
 ## 用法示例
 
@@ -271,7 +271,7 @@ $ cargo undep --table
   anyhow       1.0       3             Cargo.toml
 ```
 
-空表格不显示。表格标题加粗居中，表格之间用空行分隔。末尾按条件给出提示：有无用依赖时提示 `cargo undep clean --fix`，有兼容更新时提示 `cargo update`，有可提升依赖时提示 `cargo undep hoist --fix`。
+空表格不显示。表格标题加粗居中，表格之间用空行分隔。末尾按条件给出提示：有无用依赖时提示 `cargo undep clean --fix`，有兼容更新时提示 `cargo update`，有可提升依赖时提示 `cargo undep hoist --fix`，有过滤的检查项时提示 `cargo undep check` 查看完整列表。
 
 ### 排序前后对比
 
