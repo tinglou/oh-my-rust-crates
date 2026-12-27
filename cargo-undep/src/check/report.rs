@@ -4,6 +4,7 @@
 //! `NO_COLOR` is not set). Every status keeps a text label so color is never
 //! the only carrier of information.
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::io::IsTerminal;
 
@@ -519,6 +520,42 @@ pub fn render_text(report: &CheckReport, options: &RenderOptions) -> String {
             let text = format!("{label} {}{version}: {}", skipped.package, skipped.detail);
             let _ = writeln!(out, "  - {text}");
         }
+    }
+
+    let direct_names: BTreeSet<&str> = report.direct.iter().map(|row| row.name.as_str()).collect();
+    let mut transitive_packages = BTreeSet::new();
+    for finding in &report.security {
+        if !finding.direct {
+            transitive_packages.insert(finding.package.as_str());
+        }
+    }
+    for finding in &report.license_findings {
+        if !finding.direct {
+            transitive_packages.insert(finding.package.as_str());
+        }
+    }
+    for change in &report.license_changes {
+        if !direct_names.contains(change.package.as_str()) {
+            transitive_packages.insert(change.package.as_str());
+        }
+    }
+    for row in &report.transitive {
+        if !is_quiet_dependency_row(row) {
+            transitive_packages.insert(row.name.as_str());
+        }
+    }
+    for notice in &report.notices {
+        if !direct_names.contains(notice.package.as_str()) {
+            transitive_packages.insert(notice.package.as_str());
+        }
+    }
+    if !transitive_packages.is_empty() {
+        let _ = writeln!(out);
+        let _ = writeln!(
+            out,
+            "Run `cargo tree --target all -i <crate>` to find the reverse dependency chains for transitive findings ({}).",
+            transitive_packages.into_iter().collect::<Vec<_>>().join(", ")
+        );
     }
 
     out
@@ -1131,6 +1168,115 @@ mod tests {
         assert!(text.contains("[MSRV] demo 1.2.0: 1.90.0 > 1.75.0"));
         assert!(text.contains("[METADATA] missing 1.0.0"));
         assert!(text.contains("no files modified"));
+    }
+
+    #[test]
+    fn text_report_hints_reverse_dependency_chain_for_transitive_findings() {
+        let report = sample_report();
+        let options = |table| RenderOptions {
+            table,
+            use_color: false,
+            verbose: false,
+        };
+        let text = render_text(&report, &options(false));
+        let table = render_table(&report, &options(true));
+
+        let hint = text
+            .lines()
+            .rev()
+            .find(|line| line.contains("cargo tree"))
+            .expect("missing cargo tree hint");
+        assert_eq!(
+            hint,
+            "Run `cargo tree --target all -i <crate>` to find the reverse dependency chains for transitive findings (gpl-crate, old)."
+        );
+        assert!(text.trim_end().ends_with(hint));
+        assert!(!table.contains("cargo tree"));
+    }
+
+    #[test]
+    fn text_report_hints_reverse_dependency_chain_for_transitive_license_change_and_notice() {
+        let mut report = sample_report();
+        report.security.clear();
+        report.license_findings.clear();
+        report.license_changes = vec![LicenseChange {
+            package: "gpl-crate".to_string(),
+            from_version: Version::new(1, 0, 0),
+            from_license: Some("MIT".to_string()),
+            to_version: Version::new(2, 0, 0),
+            to_license: Some("GPL-3.0".to_string()),
+            to_risk: LicenseRisk::Restricted,
+            detail: "MIT -> GPL-3.0".to_string(),
+        }];
+        report.notices = vec![Notice {
+            kind: "MSRV".to_string(),
+            package: "old".to_string(),
+            version: Some(Version::new(1, 0, 0)),
+            detail: "1.90.0 > 1.75.0".to_string(),
+            tone: Tone::Yellow,
+        }];
+
+        let options = |table| RenderOptions {
+            table,
+            use_color: false,
+            verbose: false,
+        };
+        let text = render_text(&report, &options(false));
+        assert!(text.trim_end().ends_with(
+            "Run `cargo tree --target all -i <crate>` to find the reverse dependency chains for transitive findings (gpl-crate, old)."
+        ));
+        let table = render_table(&report, &options(true));
+        assert!(!table.contains("cargo tree"));
+    }
+
+    #[test]
+    fn text_report_omits_reverse_dependency_hint_without_transitive_findings() {
+        let mut report = sample_report();
+        report.security.retain(|finding| finding.direct);
+        report.license_findings.retain(|finding| finding.direct);
+        report.transitive.clear();
+
+        let text = render_text(
+            &report,
+            &RenderOptions {
+                table: false,
+                use_color: false,
+                verbose: false,
+            },
+        );
+        assert!(!text.contains("cargo tree"));
+    }
+
+    #[test]
+    fn text_report_hints_reverse_dependency_chain_for_transitive_update_rows() {
+        let mut report = sample_report();
+        report.security.clear();
+        report.license_findings.clear();
+        report.license_changes.clear();
+        report.notices.clear();
+        report.skipped.clear();
+        report.include_transitive = true;
+        let mut row = report.direct[0].clone();
+        row.name = "transitive-update".to_string();
+        row.requirement = None;
+        row.members.clear();
+        row.status = UpdateStatus::CompatibleUpdate;
+        row.current_stale = false;
+        row.latest_stale = false;
+        row.notes.clear();
+        report.transitive = vec![row];
+
+        let text = render_text(
+            &report,
+            &RenderOptions {
+                table: false,
+                use_color: false,
+                verbose: false,
+            },
+        );
+        assert!(text.contains(
+            "Run `cargo tree --target all -i <crate>` to find the reverse dependency chains for transitive findings (transitive-update)."
+        ));
     }
 
     #[test]

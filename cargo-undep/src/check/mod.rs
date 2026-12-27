@@ -1190,6 +1190,10 @@ checksum = "4444444444444444444444444444444444444444444444444444444444444444"
         assert!(!table.contains("Demo unmaintained"));
         assert!(text.contains("[UNMAINTAINED] [RUSTSEC-2024-0002](https://rustsec.org/advisories/RUSTSEC-2024-0002.html) demo 1.0.0: direct"));
         assert!(!text.contains("Demo unmaintained"));
+        assert!(text.contains(
+            "Run `cargo tree --target all -i <crate>` to find the reverse dependency chains for transitive findings (transitive, transitive-stale)."
+        ));
+        assert!(!table.contains("cargo tree"));
 
         assert_eq!(fs::read(&manifest_path).unwrap(), manifest_before);
         assert_eq!(fs::read(&lock_path).unwrap(), lock_before);
