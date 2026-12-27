@@ -448,7 +448,7 @@ global-min-publish-age = "7 days"
 
 #### RUSTSEC 安全公告
 
-安全公告扫描覆盖 `Cargo.lock` 中的每个非 path 包，报告 RUSTSEC 的 vulnerability、unsound、unmaintained、informational 通知，以及被 yanked 的锁定版本。公告数据从缓存的 `advisory-db` 目录加载（TTL 跟随 `--cache-max-age`；在线且缓存过期时从 RUSTSEC 公告数据库刷新）。数据库不可用时检查仍会完成，并在 `Skipped / unavailable` 中记录跳过原因。文本模式下公告 ID 会直接输出为 Markdown 链接（`[RUSTSEC-YYYY-NNNN](https://rustsec.org/advisories/RUSTSEC-YYYY-NNNN.html)`）；启用颜色的表格模式则显示为可点击的 OSC 8 超链接，且不影响列宽计算。当报告包含间接依赖问题（间接依赖的安全公告或许可证发现、非直接声明 crate 的许可证变化、`--all` 的间接依赖更新行或间接依赖的 MSRV 通知）时，分组文本输出的末尾会追加 `Run \`cargo tree --target all -i <crate>\` to find the reverse dependency chains for transitive findings (...)` 并列出受影响的 crate；表格输出不会显示此提示。
+安全公告扫描覆盖 `Cargo.lock` 中的每个非 path 包，报告 RUSTSEC 的 vulnerability、unsound、unmaintained、informational 通知，以及被 yanked 的锁定版本。公告数据从缓存的 `advisory-db` 目录加载（TTL 跟随 `--cache-max-age`；在线且缓存过期时从 RUSTSEC 公告数据库刷新）。数据库不可用时检查仍会完成，并在 `Skipped / unavailable` 中记录跳过原因。文本模式下公告 ID 会直接输出为 Markdown 链接（`[RUSTSEC-YYYY-NNNN](https://rustsec.org/advisories/RUSTSEC-YYYY-NNNN.html)`）；启用颜色的表格模式则显示为可点击的 OSC 8 超链接，且不影响列宽计算。当分组文本输出中的每条间接依赖问题（间接依赖的安全公告或许可证发现、非直接声明 crate 的许可证变化、`--all` 的间接依赖更新行或间接依赖的 MSRV 通知）渲染后，会在该条目下方缩进另起一行，提示执行 `` `cargo tree --target all -i <crate>` ``（替换为该条目的 crate 名称）查找其反向依赖链；表格输出不会显示这些提示。
 
 #### 许可证策略
 

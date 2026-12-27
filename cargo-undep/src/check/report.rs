@@ -348,6 +348,7 @@ fn license_warning_body(finding: &LicenseFinding) -> String {
 /// Render the default grouped text report.
 pub fn render_text(report: &CheckReport, options: &RenderOptions) -> String {
     let use_color = options.use_color;
+    let direct_names: BTreeSet<&str> = report.direct.iter().map(|row| row.name.as_str()).collect();
     let mut out = String::new();
 
     for line in context_lines(report, use_color) {
@@ -376,6 +377,9 @@ pub fn render_text(report: &CheckReport, options: &RenderOptions) -> String {
                 "  - {label}{id} {} {}: {body}",
                 finding.package, finding.version
             );
+            if !finding.direct {
+                write_reverse_dependency_hint(&mut out, &finding.package);
+            }
         }
     }
 
@@ -418,6 +422,9 @@ pub fn render_text(report: &CheckReport, options: &RenderOptions) -> String {
                     finding.package, finding.version
                 );
             }
+            if !finding.direct {
+                write_reverse_dependency_hint(&mut out, &finding.package);
+            }
         }
     }
 
@@ -446,6 +453,9 @@ pub fn render_text(report: &CheckReport, options: &RenderOptions) -> String {
                 "  - {label} {} {} -> {}: {}",
                 change.package, change.from_version, change.to_version, change.detail
             );
+            if !direct_names.contains(change.package.as_str()) {
+                write_reverse_dependency_hint(&mut out, &change.package);
+            }
         }
     }
 
@@ -477,6 +487,7 @@ pub fn render_text(report: &CheckReport, options: &RenderOptions) -> String {
         } else {
             for row in transitive_rows {
                 render_text_row(&mut out, row, use_color, options.verbose);
+                write_reverse_dependency_hint(&mut out, &row.name);
             }
         }
     }
@@ -498,6 +509,9 @@ pub fn render_text(report: &CheckReport, options: &RenderOptions) -> String {
                 "  - {label} {}{version}: {}",
                 notice.package, notice.detail
             );
+            if !direct_names.contains(notice.package.as_str()) {
+                write_reverse_dependency_hint(&mut out, &notice.package);
+            }
         }
     }
 
@@ -522,43 +536,16 @@ pub fn render_text(report: &CheckReport, options: &RenderOptions) -> String {
         }
     }
 
-    let direct_names: BTreeSet<&str> = report.direct.iter().map(|row| row.name.as_str()).collect();
-    let mut transitive_packages = BTreeSet::new();
-    for finding in &report.security {
-        if !finding.direct {
-            transitive_packages.insert(finding.package.as_str());
-        }
-    }
-    for finding in &report.license_findings {
-        if !finding.direct {
-            transitive_packages.insert(finding.package.as_str());
-        }
-    }
-    for change in &report.license_changes {
-        if !direct_names.contains(change.package.as_str()) {
-            transitive_packages.insert(change.package.as_str());
-        }
-    }
-    for row in &report.transitive {
-        if !is_quiet_dependency_row(row) {
-            transitive_packages.insert(row.name.as_str());
-        }
-    }
-    for notice in &report.notices {
-        if !direct_names.contains(notice.package.as_str()) {
-            transitive_packages.insert(notice.package.as_str());
-        }
-    }
-    if !transitive_packages.is_empty() {
-        let _ = writeln!(out);
-        let _ = writeln!(
-            out,
-            "Run `cargo tree --target all -i <crate>` to find the reverse dependency chains for transitive findings ({}).",
-            transitive_packages.into_iter().collect::<Vec<_>>().join(", ")
-        );
-    }
-
     out
+}
+
+/// Under a transitive finding, suggest the command that reveals its reverse
+/// dependency chain.
+fn write_reverse_dependency_hint(out: &mut String, package: &str) {
+    let _ = writeln!(
+        out,
+        "      Run `cargo tree --target all -i {package}` to find the reverse dependency chain."
+    );
 }
 
 fn render_text_row(out: &mut String, row: &DependencyRow, use_color: bool, verbose: bool) {
@@ -1181,16 +1168,16 @@ mod tests {
         let text = render_text(&report, &options(false));
         let table = render_table(&report, &options(true));
 
-        let hint = text
-            .lines()
-            .rev()
-            .find(|line| line.contains("cargo tree"))
-            .expect("missing cargo tree hint");
-        assert_eq!(
-            hint,
-            "Run `cargo tree --target all -i <crate>` to find the reverse dependency chains for transitive findings (gpl-crate, old)."
-        );
-        assert!(text.trim_end().ends_with(hint));
+        assert!(text.contains(
+            "  - [YANKED] old 0.1.0: select a non-yanked version [transitive]\n      Run `cargo tree --target all -i old` to find the reverse dependency chain.\n"
+        ));
+        assert!(text.contains(
+            "  - [RESTRICTED] gpl-crate 1.0.0 (GPL-3.0); transitive\n      Run `cargo tree --target all -i gpl-crate` to find the reverse dependency chain.\n"
+        ));
+        assert_eq!(text.matches("cargo tree").count(), 2);
+        assert!(!text.contains("-i demo"));
+        assert!(!text.contains("-i <crate>"));
+        assert!(!text.contains("transitive findings ("));
         assert!(!table.contains("cargo tree"));
     }
 
@@ -1222,9 +1209,15 @@ mod tests {
             verbose: false,
         };
         let text = render_text(&report, &options(false));
-        assert!(text.trim_end().ends_with(
-            "Run `cargo tree --target all -i <crate>` to find the reverse dependency chains for transitive findings (gpl-crate, old)."
+        assert!(text.contains(
+            "  - [RESTRICTED] gpl-crate 1.0.0 -> 2.0.0: MIT -> GPL-3.0\n      Run `cargo tree --target all -i gpl-crate` to find the reverse dependency chain.\n"
         ));
+        assert!(text.contains(
+            "  - [MSRV] old 1.0.0: 1.90.0 > 1.75.0\n      Run `cargo tree --target all -i old` to find the reverse dependency chain.\n"
+        ));
+        assert_eq!(text.matches("cargo tree").count(), 2);
+        assert!(!text.contains("-i demo"));
+        assert!(!text.contains("transitive findings ("));
         let table = render_table(&report, &options(true));
         assert!(!table.contains("cargo tree"));
     }
@@ -1274,9 +1267,16 @@ mod tests {
                 verbose: false,
             },
         );
-        assert!(text.contains(
-            "Run `cargo tree --target all -i <crate>` to find the reverse dependency chains for transitive findings (transitive-update)."
-        ));
+        let row_pos = text
+            .find("  - transitive-update 1.0.0 [COMPATIBLE UPDATE]\n")
+            .expect("missing transitive update row");
+        let hint_pos = text
+            .find("      Run `cargo tree --target all -i transitive-update` to find the reverse dependency chain.\n")
+            .expect("missing cargo tree hint");
+        let notices_pos = text.find("Notices (0)").unwrap();
+        assert!(row_pos < hint_pos && hint_pos < notices_pos);
+        assert_eq!(text.matches("cargo tree").count(), 1);
+        assert!(!text.contains("-i demo"));
     }
 
     #[test]
