@@ -187,11 +187,15 @@ fn build_check_entries(check_report: &check::model::CheckReport) -> Vec<CheckEnt
         let priority = check_priority(finding.kind);
         let version = finding.version.to_string();
         let body = security_warning_body(finding);
+        let label = finding.kind.label();
         let text = if finding.id.is_empty() {
-            format!("[{}] {} {}", finding.kind.label(), finding.package, body)
+            format!("{} {} [{}]: {}", finding.package, version, label, body)
         } else {
             let id_text = rustsec_advisory_link(&finding.id);
-            format!("[{}] {id_text} {} {}", finding.kind.label(), finding.package, body)
+            format!(
+                "{} {} [{}] {}: {}",
+                finding.package, version, label, id_text, body
+            )
         };
         entries.push(CheckEntry {
             priority,
@@ -201,9 +205,9 @@ fn build_check_entries(check_report: &check::model::CheckReport) -> Vec<CheckEnt
             text,
             detail: None,
             warning: if finding.id.is_empty() {
-                format!("[{}] {}", finding.kind.label(), body)
+                format!("[{}] {}", label, body)
             } else {
-                format!("[{}] {}: {}", finding.kind.label(), finding.id, body)
+                format!("[{}] {}: {}", label, finding.id, body)
             },
         });
     }
@@ -268,26 +272,31 @@ fn report_all_text(
         print_unused_to_string(workspace, unused, &mut buf);
         buf
     };
-    out.push_str(&unused_text);
+    if !unused_text.is_empty() {
+        out.push_str(&unused_text);
+        out.push('\n');
+    }
 
-    out.push_str("\nDirect dependency updates and advisories (");
+    out.push_str("Direct dependency updates and advisories (");
     out.push_str(&entries.len().to_string());
     out.push_str("):\n");
     if entries.is_empty() {
         out.push_str("  none\n");
     } else {
         for entry in entries {
-            out.push_str(&format!("  - {} {}\n", entry.name, entry.text));
+            out.push_str(&format!("  - {}\n", entry.text));
             if let Some(detail) = &entry.detail {
                 out.push_str(&format!("      {detail}\n"));
             }
         }
     }
 
-    out.push('\n');
     let mut hoist_buf = String::new();
     print_hoist_plan_to_string(workspace, plan, verbose, &mut hoist_buf);
-    out.push_str(&hoist_buf);
+    if !hoist_buf.is_empty() {
+        out.push('\n');
+        out.push_str(&hoist_buf);
+    }
 
     out
 }
@@ -300,7 +309,6 @@ fn print_unused_to_string(
     buf: &mut String,
 ) {
     if unused.is_empty() {
-        buf.push_str("No unused workspace dependencies found.\n");
         return;
     }
 
@@ -1209,6 +1217,28 @@ shared = "1"
     }
 
     #[test]
+    fn report_all_text_omits_empty_unused_message_and_duplicate_names() {
+        let root = fixture_workspace("text-no-unused");
+        let workspace = workspace::Workspace::load(&root.join("Cargo.toml")).unwrap();
+        let unused: Vec<&workspace::WorkspaceDependency> = Vec::new();
+        let plan = hoist::HoistPlan {
+            hoisted: vec![],
+            enforced: vec![],
+            skipped: vec![],
+            changes: vec![],
+        };
+        let entries = vec![make_entry(7, "demo", "1.0.0", Tone::Cyan)];
+
+        let text = report_all_text(&workspace, &unused, &entries, &plan, false);
+
+        assert!(!text.contains("No unused workspace dependencies found"));
+        assert!(text.starts_with("Direct dependency updates and advisories (1):\n"));
+        assert!(text.contains("  - demo 1.0.0 [TEST]\n"));
+        assert!(!text.contains("demo demo"));
+        assert!(!text.ends_with("\n\n"));
+    }
+
+    #[test]
     fn report_all_text_empty_check_section_shows_none() {
         let root = fixture_workspace("empty-check");
         let workspace = workspace::Workspace::load(&root.join("Cargo.toml")).unwrap();
@@ -1406,7 +1436,7 @@ shared = "1"
         assert_eq!(entries[0].name, "vuln-crate");
         assert_eq!(
             entries[0].text,
-            "[VULNERABILITY] [RUSTSEC-2024-0001](https://rustsec.org/advisories/RUSTSEC-2024-0001.html) vuln-crate Demo vulnerability (patched: >= 1.2.0) [direct]"
+            "vuln-crate 1.0.0 [VULNERABILITY] [RUSTSEC-2024-0001](https://rustsec.org/advisories/RUSTSEC-2024-0001.html): Demo vulnerability (patched: >= 1.2.0) [direct]"
         );
         assert_eq!(entries[1].priority, 3);
         assert_eq!(entries[1].name, "old-crate");
