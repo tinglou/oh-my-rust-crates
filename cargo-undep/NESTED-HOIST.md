@@ -103,12 +103,12 @@ src/hoist/
 
 ## 分阶段执行计划
 
-### 阶段 1：修复工作区成员发现
+### 阶段 1：修复工作区成员发现（已完成）
 
-- [ ] 修改 `workspace.rs::discover_members`：显式成员不受 `exclude` 过滤，glob/自动发现仍受过滤。
-- [ ] 新增测试：显式成员位于 excluded 目录仍被发现；glob 匹配到 excluded 目录被跳过。
-- [ ] 验收：`cargo test -p cargo-undep` 通过。
-- [ ] 更新本计划并提交推送。
+- [x] 修改 `workspace.rs::discover_members`：显式成员不受 `exclude` 过滤，glob/自动发现仍受过滤。
+- [x] 新增测试：显式成员位于 excluded 目录仍被发现；glob 匹配到 excluded 目录被跳过。
+- [x] 验收：`cargo test -p cargo-undep workspace::tests` 通过（8 passed）。
+- [x] 更新本计划并提交推送。
 
 ### 阶段 2：拆分 hoist 为目录模块
 

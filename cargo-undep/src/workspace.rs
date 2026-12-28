@@ -363,6 +363,7 @@ fn discover_members(
         add_member(
             root_manifest.clone(),
             excludes,
+            true,
             &mut manifests,
             &mut seen,
             &mut pending,
@@ -393,6 +394,7 @@ fn discover_members(
                     add_member(
                         manifest_path_for(path),
                         excludes,
+                        true,
                         &mut manifests,
                         &mut seen,
                         &mut pending,
@@ -402,6 +404,7 @@ fn discover_members(
                 add_member(
                     manifest_path_for(joined),
                     excludes,
+                    false,
                     &mut manifests,
                     &mut seen,
                     &mut pending,
@@ -443,6 +446,7 @@ fn discover_members(
             add_member(
                 manifest_path_for(path),
                 excludes,
+                true,
                 &mut manifests,
                 &mut seen,
                 &mut pending,
@@ -456,6 +460,7 @@ fn discover_members(
 fn add_member(
     manifest: PathBuf,
     excludes: &[PathBuf],
+    apply_excludes: bool,
     manifests: &mut Vec<PathBuf>,
     seen: &mut HashSet<PathBuf>,
     pending: &mut Vec<PathBuf>,
@@ -465,7 +470,7 @@ fn add_member(
     }
 
     let manifest = normalize_path(&manifest);
-    if is_ignored_path(&manifest) || is_excluded(&manifest, excludes) {
+    if is_ignored_path(&manifest) || (apply_excludes && is_excluded(&manifest, excludes)) {
         return;
     }
 
@@ -746,6 +751,40 @@ unused-a = { workspace = true }
             .collect();
 
         assert!(unused.contains(&"unused-a"));
+    }
+
+    #[test]
+    fn explicit_members_override_exclude_but_globs_do_not() {
+        let root = temp_dir("exclude-explicit");
+        write(
+            &root.join("Cargo.toml"),
+            r#"[workspace]
+members = ["app", "deps/explicit", "globbed/*"]
+exclude = ["deps", "globbed"]
+"#,
+        );
+        write(
+            &root.join("app/Cargo.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+        );
+        write(
+            &root.join("deps/explicit/Cargo.toml"),
+            "[package]\nname = \"explicit\"\nversion = \"0.1.0\"\n",
+        );
+        write(
+            &root.join("globbed/ignored/Cargo.toml"),
+            "[package]\nname = \"ignored\"\nversion = \"0.1.0\"\n",
+        );
+
+        let workspace = Workspace::load(&root.join("Cargo.toml")).unwrap();
+        let manifests: Vec<String> = workspace
+            .member_manifests
+            .iter()
+            .map(|path| path.to_string_lossy().replace('\\', "/"))
+            .collect();
+
+        assert!(manifests.iter().any(|path| path.ends_with("deps/explicit/Cargo.toml")));
+        assert!(!manifests.iter().any(|path| path.ends_with("globbed/ignored/Cargo.toml")));
     }
 
     #[test]
