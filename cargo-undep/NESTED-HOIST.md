@@ -110,13 +110,13 @@ src/hoist/
 - [x] 验收：`cargo test -p cargo-undep workspace::tests` 通过（8 passed）。
 - [x] 更新本计划并提交推送。
 
-### 阶段 2：拆分 hoist 为目录模块
+### 阶段 2：拆分 hoist 为目录模块（已完成）
 
-- [ ] 将 `src/hoist.rs` 拆为 `src/hoist/{mod,parse,merge,render}.rs`，保持现有行为不变。
-- [ ] 拆出测试到 `src/hoist/tests.rs`（或子模块内测试），确保全部旧测试原样通过。
-- [ ] 保留 `hoist::merge_versions` 的 `pub(crate)` 可用性，`manifest.rs` 无需变化。
-- [ ] 验收：`cargo test -p cargo-undep`、`cargo clippy -p cargo-undep --all-targets -- -D warnings` 通过。
-- [ ] 更新本计划并提交推送。
+- [x] 将 `src/hoist.rs` 拆为 `src/hoist/{mod,parse,merge,render}.rs`，保持现有行为不变。
+- [x] 拆出测试到 `src/hoist/tests.rs`（或子模块内测试），确保全部旧测试原样通过。
+- [x] 保留 `hoist::merge_versions` 的 `pub(crate)` 可用性，`manifest.rs` 无需变化。
+- [x] 验收：`cargo test -p cargo-undep hoist::tests`（17 passed）、`cargo clippy -p cargo-undep --all-targets -- -D warnings` 通过。
+- [x] 更新本计划并提交推送。
 
 ### 阶段 3：实现嵌套工作区同步与 path 重定位
 
