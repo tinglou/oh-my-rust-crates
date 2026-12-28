@@ -17,7 +17,7 @@ Cargo 不支持真正的嵌套工作区，但实际项目会用伪嵌套方式�
 |---|---|
 | 子工作区之间无法合并的定义冲突 | 报错退出，不写入任何文件；错误包含依赖名、冲突来源路径和具体值 |
 | 父工作区已有同名依赖，子工作区源与父兼容 | 保留父工作区定义，不覆盖、不合并 |
-| 父工作区已有同名依赖，子工作区源与父冲突 | 报错退出（包括语义化版本、path、git、package、default-features 等不兼容） |
+| 父工作区已有同名依赖，子工作区源与父语义化版本冲突 | 报错退出；语义化版本兼容（包括来源类型不同但版本兼容）时保留父定义 |
 | 父工作区和所有子工作区都无 `workspace = true` 源 | 作为 skipped 报告 `MissingWorkspaceSource` |
 | 从子工作区复制字段 | 复制完整依赖定义，包含 version/path/git/package/features/default-features 等语义字段 |
 | 多个子工作区定义兼容时的合并 | 沿用现有 hoist 规则：兼容版本合并、features 有序去重并集、default-features 必须一致 |
@@ -118,13 +118,13 @@ src/hoist/
 - [x] 验收：`cargo test -p cargo-undep hoist::tests`（17 passed）、`cargo clippy -p cargo-undep --all-targets -- -D warnings` 通过。
 - [x] 更新本计划并提交推送。
 
-### 阶段 3：实现嵌套工作区同步与 path 重定位
+### 阶段 3：实现嵌套工作区同步与 path 重定位（已完成）
 
-- [ ] 新增 `src/hoist/nested.rs`：子工作区链发现、依赖读取、标准化、path 重定位、同步候选汇总。
-- [ ] 扩展 `HoistPlan`/`SyncedDependency`/`Group`，支持完整依赖字段（features/default-features/extras）。
-- [ ] 在 `plan_scoped` 中接入嵌套来源，写入父工作区 `[workspace.dependencies]`，保持幂等。
-- [ ] 更新文本/表格/总览输出和 `--fix` 统计。
-- [ ] 新增测试：
+- [x] 新增 `src/hoist/nested.rs`：子工作区链发现、依赖读取、标准化、path 重定位、同步候选汇总。
+- [x] 扩展 `HoistPlan`/`SyncedDependency`/`Group`，支持完整依赖字段（features/default-features/extras）。
+- [x] 在 `plan_scoped` 中接入嵌套来源，写入父工作区 `[workspace.dependencies]`，保持幂等。
+- [x] 更新文本/表格/总览输出和 `--fix` 统计。
+- [x] 新增测试：
   - 子工作区 string version 同步；
   - inline table path/version/features 同步并重定位 path；
   - 多级目录和 `../` path 规范化；
@@ -133,24 +133,24 @@ src/hoist/
   - scoped 运行同步到父工作区根；
   - CRLF 保留；
   - 文本/表格输出包含 synced。
-- [ ] 验收：`cargo test -p cargo-undep` 通过。
-- [ ] 更新本计划并提交推送。
+- [x] 验收：`cargo test -p cargo-undep hoist::tests`（30 passed）、`overview_tests` 通过。
+- [x] 更新本计划并提交推送。
 
-### 阶段 4：冲突策略与错误退出
+### 阶段 4：冲突策略与错误退出（已完成）
 
-- [ ] 实现多个子工作区同 key 定义冲突时返回 `Err`，错误包含依赖名、子工作区 manifest 路径和冲突值。
-- [ ] 实现父工作区已有定义与子工作区不兼容时返回 `Err`，兼容时保留父定义。
-- [ ] 实现缺失来源 `MissingWorkspaceSource` skipped 报告。
-- [ ] 实现 `--fix` 冲突时零写入测试。
-- [ ] 新增测试：
+- [x] 实现多个子工作区同 key 定义冲突时返回 `Err`，错误包含依赖名、子工作区 manifest 路径、冲突值和冲突双方使用成员。
+- [x] 实现父工作区已有定义与子工作区语义化版本不兼容时返回 `Err`，兼容（含来源类型不同但版本兼容）时保留父定义。
+- [x] 实现缺失来源 `MissingWorkspaceSource` skipped 报告。
+- [x] 实现 `--fix` 冲突时零写入测试。
+- [x] 新增测试：
   - 两个子工作区 semver 冲突报错并包含两个路径/版本；
   - 子工作区 path 冲突报错；
-  - 父/子不兼容报错，父/子兼容保留父；
+  - 父/子不兼容报错，父/子兼容保留父，父/子来源类型不同保留父；
   - 缺失来源 skipped；
   - 普通成员与嵌套来源冲突仍 skipped；
   - 混合显式声明与嵌套来源兼容时正确提升并改写成员。
-- [ ] 验收：`cargo test -p cargo-undep` 通过。
-- [ ] 更新本计划并提交推送。
+- [x] 验收：`cargo test -p cargo-undep hoist::tests`（30 passed）、`overview_tests`（11 passed）通过。
+- [x] 更新本计划并提交推送。
 
 ### 阶段 5：文档与最终验收
 

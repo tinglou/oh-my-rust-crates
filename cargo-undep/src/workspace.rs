@@ -783,8 +783,16 @@ exclude = ["deps", "globbed"]
             .map(|path| path.to_string_lossy().replace('\\', "/"))
             .collect();
 
-        assert!(manifests.iter().any(|path| path.ends_with("deps/explicit/Cargo.toml")));
-        assert!(!manifests.iter().any(|path| path.ends_with("globbed/ignored/Cargo.toml")));
+        assert!(
+            manifests
+                .iter()
+                .any(|path| path.ends_with("deps/explicit/Cargo.toml"))
+        );
+        assert!(
+            !manifests
+                .iter()
+                .any(|path| path.ends_with("globbed/ignored/Cargo.toml"))
+        );
     }
 
     #[test]

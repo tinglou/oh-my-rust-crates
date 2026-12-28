@@ -128,16 +128,12 @@ impl RegistryClient {
     }
 
     fn fetch_remote(&self, name: &str) -> Result<(MetadataResult, Option<String>), String> {
-        let urls: Vec<String> = if self.base_url.trim_end_matches('/') == DEFAULT_CRATES_IO_API
-            .trim_end_matches('/')
-        {
-            vec![DEFAULT_CRATES_IO_API.to_string()]
-        } else {
-            vec![
-                self.base_url.clone(),
-                DEFAULT_CRATES_IO_API.to_string(),
-            ]
-        };
+        let urls: Vec<String> =
+            if self.base_url.trim_end_matches('/') == DEFAULT_CRATES_IO_API.trim_end_matches('/') {
+                vec![DEFAULT_CRATES_IO_API.to_string()]
+            } else {
+                vec![self.base_url.clone(), DEFAULT_CRATES_IO_API.to_string()]
+            };
 
         let mut last_error = String::new();
         let last_index = urls.len() - 1;
@@ -309,10 +305,7 @@ fn non_empty(value: Option<String>) -> Option<String> {
 /// If `[source.crates-io].replace-with` names another source and that source has
 /// a `registry` URL, the registry URL is used as the API base (appended with
 /// `/api/v1/crates`). Otherwise the official crates.io API is returned.
-pub fn resolve_crates_io_api_url(
-    workspace_root: &Path,
-    cargo_home: Option<&Path>,
-) -> String {
+pub fn resolve_crates_io_api_url(workspace_root: &Path, cargo_home: Option<&Path>) -> String {
     let mut replace_with: Option<String> = None;
     let mut registries: Vec<(String, String)> = Vec::new(); // (source_name, registry_url)
 
@@ -410,10 +403,7 @@ fn load_source_config_file(
     }
 
     // [source.<name>] registry = "..."
-    if let Some(source_table) = document
-        .get("source")
-        .and_then(Item::as_table_like)
-    {
+    if let Some(source_table) = document.get("source").and_then(Item::as_table_like) {
         for (name, item) in source_table.iter() {
             if let Some(registry) = item
                 .as_table_like()
@@ -579,10 +569,7 @@ registry = "https://local-mirror.example.com"
 
         // Workspace-local config takes precedence over CARGO_HOME.
         let url = resolve_crates_io_api_url(&workspace, Some(&cargo_home));
-        assert_eq!(
-            url,
-            "https://local-mirror.example.com/api/v1/crates"
-        );
+        assert_eq!(url, "https://local-mirror.example.com/api/v1/crates");
         let _ = fs::remove_dir_all(&base);
     }
 

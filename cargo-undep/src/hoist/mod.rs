@@ -1,4 +1,5 @@
 mod merge;
+mod nested;
 mod parse;
 mod render;
 #[cfg(test)]
@@ -28,6 +29,9 @@ pub struct HoistPlan {
     /// Dependencies already in `[workspace.dependencies]` whose members will be
     /// rewritten to use `workspace = true`.
     pub enforced: Vec<HoistedDependency>,
+    /// Dependencies copied into `[workspace.dependencies]` from a nested
+    /// workspace's `[workspace.dependencies]`.
+    pub synced: Vec<SyncedDependency>,
     /// Dependencies that could not be hoisted due to conflicts.
     pub skipped: Vec<SkippedDependency>,
     /// Files that need to be rewritten.
@@ -61,6 +65,20 @@ pub struct HoistedDependency {
     pub declarations: usize,
     /// Manifest paths of the member crates declaring this dependency.
     pub manifests: Vec<PathBuf>,
+}
+
+pub struct SyncedDependency {
+    /// The dependency name (key).
+    pub name: String,
+    /// A human-readable description of the source in parent-workspace
+    /// coordinates.
+    pub source: String,
+    /// Number of inherited member declarations using this dependency.
+    pub declarations: usize,
+    /// Manifest paths of the member crates inheriting this dependency.
+    pub manifests: Vec<PathBuf>,
+    /// Manifest paths of the nested workspaces that provided the source.
+    pub workspaces: Vec<PathBuf>,
 }
 
 #[derive(Debug, Clone)]
@@ -107,6 +125,11 @@ pub enum ConflictType {
     PartialVersion,
     /// A member's trailing comment opts the dependency out of hoisting.
     HoistDisabled,
+    /// Extra dependency definition fields conflict between nested workspaces.
+    DefinitionConflict,
+    /// A nested member inherits a dependency with no source in the parent or
+    /// any nested workspace.
+    MissingWorkspaceSource,
 }
 
 /// A typed conflict: its category plus a human-readable explanation.
@@ -215,7 +238,68 @@ pub fn plan_scoped(workspace: &Workspace, scope: Option<&Path>) -> Result<HoistP
         );
     }
 
+    let nested = nested::resolve(workspace, &members, &documents, &root_names)?;
+    for resolved in nested.resolved {
+        let name = resolved.name.clone();
+        let detail = describe_source(&resolved.def.source, &workspace.root_dir);
+        for workspace_manifest in &resolved.workspaces {
+            skipped_details
+                .entry(name.clone())
+                .or_default()
+                .push((workspace_manifest.clone(), detail.clone()));
+        }
+
+        if root_names.contains(&name) {
+            continue;
+        }
+
+        if let Entry::Occupied(mut entry) = groups.entry(name.clone()) {
+            let merge_result = match entry.get_mut() {
+                Ok(group) => group.merge_workspace_def(&resolved.def),
+                Err(_) => continue,
+            };
+            match merge_result {
+                Ok(()) => {
+                    if let Ok(group) = entry.get_mut() {
+                        group.attach_nested(
+                            &resolved.members,
+                            &resolved.workspaces,
+                            resolved.declarations,
+                        );
+                    }
+                }
+                Err(conflict) => {
+                    let _ = entry.insert(Err(conflict));
+                }
+            }
+        } else {
+            let mut group = merge::Group::from_nested(name, &resolved.def);
+            group.attach_nested(
+                &resolved.members,
+                &resolved.workspaces,
+                resolved.declarations,
+            );
+            groups.insert(resolved.name, Ok(group));
+        }
+    }
+    for missing in nested.missing {
+        skipped_details
+            .entry(missing.name.clone())
+            .or_default()
+            .push((
+                missing.member,
+                "workspace = true (no source found)".to_string(),
+            ));
+        skipped.entry(missing.name).or_insert_with(|| {
+            Conflict::new(
+                ConflictType::MissingWorkspaceSource,
+                "workspace dependency has no source in the parent or nested workspaces",
+            )
+        });
+    }
+
     let mut hoisted_groups = Vec::new();
+    let mut synced_groups = Vec::new();
     let mut enforced_groups = Vec::new();
     for (name, group) in groups {
         if skipped.contains_key(&name) {
@@ -243,6 +327,7 @@ pub fn plan_scoped(workspace: &Workspace, scope: Option<&Path>) -> Result<HoistP
                         ),
                     );
                 }
+                Ok(group) if group.declarations.is_empty() => synced_groups.push(group),
                 Ok(group) => hoisted_groups.push(group),
                 Err(conflict) => {
                     skipped.insert(name, conflict);
@@ -251,7 +336,7 @@ pub fn plan_scoped(workspace: &Workspace, scope: Option<&Path>) -> Result<HoistP
         }
     }
 
-    if !hoisted_groups.is_empty() {
+    if !hoisted_groups.is_empty() || !synced_groups.is_empty() {
         modified.insert(workspace.manifest_path.clone());
         let root_document = documents
             .get_mut(&workspace.manifest_path)
@@ -284,7 +369,10 @@ pub fn plan_scoped(workspace: &Workspace, scope: Option<&Path>) -> Result<HoistP
             )
         })?;
 
-        for group in &hoisted_groups {
+        let mut new_groups: Vec<&merge::Group> =
+            hoisted_groups.iter().chain(synced_groups.iter()).collect();
+        new_groups.sort_by(|left, right| left.name.cmp(&right.name));
+        for group in new_groups {
             let _ = dependencies_table
                 .insert(&group.name, workspace_item_for(group, &workspace.root_dir));
         }
@@ -384,6 +472,17 @@ pub fn plan_scoped(workspace: &Workspace, scope: Option<&Path>) -> Result<HoistP
         })
         .collect();
 
+    let synced = synced_groups
+        .iter()
+        .map(|group| SyncedDependency {
+            name: group.name.clone(),
+            source: describe_source(&group.source, &workspace.root_dir),
+            declarations: group.nested_declarations,
+            manifests: group.nested_members.iter().cloned().collect(),
+            workspaces: group.nested_origins.iter().cloned().collect(),
+        })
+        .collect();
+
     Ok(HoistPlan {
         hoisted,
         enforced: enforced_groups
@@ -401,6 +500,7 @@ pub fn plan_scoped(workspace: &Workspace, scope: Option<&Path>) -> Result<HoistP
                     .collect(),
             })
             .collect(),
+        synced,
         skipped,
         changes,
     })

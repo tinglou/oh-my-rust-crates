@@ -28,14 +28,11 @@ use std::process::{Command, ExitCode};
 
 use comfy_table::{Cell, ContentArrangement, Table};
 
-use check::model::{
-    DependencyRow, SecurityKind, Tone, UpdateStatus,
-};
+use check::model::{DependencyRow, SecurityKind, Tone, UpdateStatus};
 use check::report::{
-    color_enabled, dependency_info, display_status_label, header_cell,
-    hyperlink_rustsec_ids, is_quiet_dependency_row, rustsec_advisory_link,
-    security_warning_body, styled_cell, table_version_label,
-    version_with_requirement,
+    color_enabled, dependency_info, display_status_label, header_cell, hyperlink_rustsec_ids,
+    is_quiet_dependency_row, rustsec_advisory_link, security_warning_body, styled_cell,
+    table_version_label, version_with_requirement,
 };
 use cli::{Args, Mode};
 
@@ -170,7 +167,7 @@ fn update_priority(row: &DependencyRow) -> u8 {
         UpdateStatus::RequirementUpdate => 6,
         UpdateStatus::CompatibleUpdate => 7,
         UpdateStatus::UpToDate if row.current_stale || row.latest_stale => 8, // Stale
-        UpdateStatus::UpToDate => 9, // UpToDate
+        UpdateStatus::UpToDate => 9,                                          // UpToDate
     }
 }
 
@@ -219,13 +216,12 @@ fn build_check_entries(check_report: &check::model::CheckReport) -> Vec<CheckEnt
         }
         // Ignore STALE alerts in the default (no-command) overview;
         // `check` subcommand keeps them unchanged.
-        if row.status == UpdateStatus::UpToDate
-            && (row.current_stale || row.latest_stale)
-        {
+        if row.status == UpdateStatus::UpToDate && (row.current_stale || row.latest_stale) {
             continue;
         }
         let priority = update_priority(row);
-        let version = version_with_requirement(&row.current.to_string(), row.requirement.as_deref());
+        let version =
+            version_with_requirement(&row.current.to_string(), row.requirement.as_deref());
         let status = display_status_label(row);
         let text = format!("{} {} [{}]", row.name, version, status);
         let detail = {
@@ -250,7 +246,11 @@ fn build_check_entries(check_report: &check::model::CheckReport) -> Vec<CheckEnt
     entries.sort_by(|a, b| {
         a.priority
             .cmp(&b.priority)
-            .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
+            .then_with(|| {
+                a.name
+                    .to_ascii_lowercase()
+                    .cmp(&b.name.to_ascii_lowercase())
+            })
             .then_with(|| a.version.cmp(&b.version))
     });
 
@@ -346,7 +346,10 @@ fn print_hoist_plan_to_string(
                 dependency.name, dependency.source, dependency.declarations
             ));
             for manifest in &dependency.manifests {
-                buf.push_str(&format!("      {}\n", relative_path(manifest, &workspace.root_dir)));
+                buf.push_str(&format!(
+                    "      {}\n",
+                    relative_path(manifest, &workspace.root_dir)
+                ));
             }
         }
     }
@@ -355,14 +358,48 @@ fn print_hoist_plan_to_string(
         if !plan.hoisted.is_empty() {
             buf.push('\n');
         }
-        buf.push_str(&format!("Enforced inheritance ({}):\n", plan.enforced.len()));
+        buf.push_str(&format!(
+            "Enforced inheritance ({}):\n",
+            plan.enforced.len()
+        ));
         for dependency in &plan.enforced {
             buf.push_str(&format!(
                 "  - {} ({}; {} declarations)\n",
                 dependency.name, dependency.source, dependency.declarations
             ));
             for manifest in &dependency.manifests {
-                buf.push_str(&format!("      {}\n", relative_path(manifest, &workspace.root_dir)));
+                buf.push_str(&format!(
+                    "      {}\n",
+                    relative_path(manifest, &workspace.root_dir)
+                ));
+            }
+        }
+    }
+
+    if !plan.synced.is_empty() {
+        if !plan.hoisted.is_empty() || !plan.enforced.is_empty() {
+            buf.push('\n');
+        }
+        buf.push_str(&format!(
+            "Nested workspace dependencies to sync ({}):\n",
+            plan.synced.len()
+        ));
+        for dependency in &plan.synced {
+            buf.push_str(&format!(
+                "  - {} ({}; {} declarations)\n",
+                dependency.name, dependency.source, dependency.declarations
+            ));
+            for workspace_manifest in &dependency.workspaces {
+                buf.push_str(&format!(
+                    "      from {}\n",
+                    relative_path(workspace_manifest, &workspace.root_dir)
+                ));
+            }
+            for manifest in &dependency.manifests {
+                buf.push_str(&format!(
+                    "      {}\n",
+                    relative_path(manifest, &workspace.root_dir)
+                ));
             }
         }
     }
@@ -392,7 +429,11 @@ fn print_hoist_plan_to_string(
 
 /// Render the unused-dependencies table in table mode: no header, multi-column
 /// layout, one dependency name per cell, sorted by name.
-fn render_unused_table(_workspace: &workspace::Workspace, unused: &[&workspace::WorkspaceDependency], use_color: bool) -> String {
+fn render_unused_table(
+    _workspace: &workspace::Workspace,
+    unused: &[&workspace::WorkspaceDependency],
+    use_color: bool,
+) -> String {
     let mut names: Vec<String> = unused.iter().map(|d| d.name.clone()).collect();
     names.sort();
 
@@ -410,7 +451,13 @@ fn render_unused_table(_workspace: &workspace::Workspace, unused: &[&workspace::
 
     // Distribute names across columns to fill terminal width.
     let width = terminal_width();
-    let col_count = if width > 80 { 3 } else if width > 60 { 2 } else { 1 };
+    let col_count = if width > 80 {
+        3
+    } else if width > 60 {
+        2
+    } else {
+        1
+    };
     let rows = names.len().div_ceil(col_count);
     for r in 0..rows {
         let mut cells: Vec<Cell> = Vec::new();
@@ -491,6 +538,29 @@ fn render_hoist_table(
                 manifest_list_relative(workspace, &dependency.manifests).join("\n")
             ),
             Tone::Yellow,
+        ));
+    }
+
+    for dependency in &plan.synced {
+        let mut details = vec!["nested workspace sync".to_string()];
+        for workspace_manifest in &dependency.workspaces {
+            details.push(format!(
+                "from {}",
+                relative_path(workspace_manifest, &workspace.root_dir)
+            ));
+        }
+        details.extend(
+            dependency
+                .manifests
+                .iter()
+                .map(|manifest| relative_path(manifest, &workspace.root_dir)),
+        );
+        rows.push((
+            dependency.name.clone(),
+            source_value_only(&dependency.source),
+            dependency.declarations.to_string(),
+            details.join("\n"),
+            Tone::Green,
         ));
     }
 
@@ -586,10 +656,7 @@ fn details_value_only(detail: &str) -> String {
 }
 
 /// Convert manifest paths to paths relative to the workspace root.
-fn manifest_list_relative(
-    workspace: &workspace::Workspace,
-    manifests: &[PathBuf],
-) -> Vec<String> {
+fn manifest_list_relative(workspace: &workspace::Workspace, manifests: &[PathBuf]) -> Vec<String> {
     manifests
         .iter()
         .map(|path| relative_path(path, &workspace.root_dir))
@@ -640,7 +707,11 @@ fn report_all_table(
 
     let unused_table = render_unused_table(workspace, unused, use_color);
     if !unused_table.is_empty() {
-        out.push_str(&table_title("Unused workspace dependencies", use_color, width));
+        out.push_str(&table_title(
+            "Unused workspace dependencies",
+            use_color,
+            width,
+        ));
         out.push_str(&unused_table);
         out.push('\n');
     }
@@ -700,7 +771,7 @@ fn report_all(workspace: &workspace::Workspace, verbose: bool, table: bool) -> R
 
     let has_unused = !unused.is_empty();
     let has_compatible_update = entries.iter().any(|e| e.priority == 7); // CompatibleUpdate
-    let has_hoistable = !plan.hoisted.is_empty();
+    let has_hoistable = !plan.hoisted.is_empty() || !plan.synced.is_empty();
     let has_filtered_check = has_filtered_check_items(&check_report);
 
     if has_unused || has_compatible_update || has_hoistable || has_filtered_check {
@@ -770,11 +841,8 @@ fn run_clean(
 
     let cleaned = cleaner::remove_dependencies(&workspace.manifest_text, &unused);
     let manifest_rel = relative_path(&workspace.manifest_path, &workspace.root_dir);
-    fs::write(&workspace.manifest_path, cleaned).map_err(|error| {
-        format!(
-            "failed to write {manifest_rel}: {error}"
-        )
-    })?;
+    fs::write(&workspace.manifest_path, cleaned)
+        .map_err(|error| format!("failed to write {manifest_rel}: {error}"))?;
 
     println!();
     println!(
@@ -822,11 +890,20 @@ fn run_hoist(
     }
 
     println!();
-    println!(
-        "Updated {} files and hoisted {} workspace dependencies.",
-        plan.changes.len(),
-        plan.hoisted.len()
-    );
+    if plan.synced.is_empty() {
+        println!(
+            "Updated {} files and hoisted {} workspace dependencies.",
+            plan.changes.len(),
+            plan.hoisted.len()
+        );
+    } else {
+        println!(
+            "Updated {} files and hoisted {} workspace dependencies ({} synced from nested workspaces).",
+            plan.changes.len(),
+            plan.hoisted.len(),
+            plan.synced.len()
+        );
+    }
 
     if build && !plan.changes.is_empty() {
         run_cargo_build(manifest_path)?;
@@ -961,6 +1038,31 @@ fn print_hoist_plan(workspace: &workspace::Workspace, plan: &hoist::HoistPlan, v
         }
     }
 
+    if !plan.synced.is_empty() {
+        if !plan.hoisted.is_empty() || !plan.enforced.is_empty() {
+            println!();
+        }
+        println!(
+            "Nested workspace dependencies to sync ({}):",
+            plan.synced.len()
+        );
+        for dependency in &plan.synced {
+            println!(
+                "  - {} ({}; {} declarations)",
+                dependency.name, dependency.source, dependency.declarations
+            );
+            for workspace_manifest in &dependency.workspaces {
+                println!(
+                    "      from {}",
+                    relative_path(workspace_manifest, &workspace.root_dir)
+                );
+            }
+            for manifest in &dependency.manifests {
+                println!("      {}", relative_path(manifest, &workspace.root_dir));
+            }
+        }
+    }
+
     let skipped: Vec<_> = plan.reported_skipped(verbose).collect();
     if !skipped.is_empty() {
         println!();
@@ -997,6 +1099,8 @@ fn conflict_label(conflict_type: hoist::ConflictType) -> &'static str {
         hoist::ConflictType::SourceTypeConflict => "source type conflict",
         hoist::ConflictType::PartialVersion => "partial version",
         hoist::ConflictType::HoistDisabled => "hoist disabled",
+        hoist::ConflictType::DefinitionConflict => "definition conflict",
+        hoist::ConflictType::MissingWorkspaceSource => "missing workspace source",
     }
 }
 
@@ -1168,6 +1272,7 @@ shared = "1"
                 manifests: vec![PathBuf::from("/path/to/a/Cargo.toml")],
             }],
             enforced: vec![],
+            synced: vec![],
             skipped: vec![],
             changes: vec![],
         }
@@ -1205,7 +1310,9 @@ shared = "1"
 
         // Section order: clean -> check -> hoist.
         let unused_pos = text.find("Unused workspace dependencies").unwrap();
-        let check_pos = text.find("Direct dependency updates and advisories").unwrap();
+        let check_pos = text
+            .find("Direct dependency updates and advisories")
+            .unwrap();
         let hoist_pos = text.find("Hoistable workspace dependencies").unwrap();
         assert!(unused_pos < check_pos);
         assert!(check_pos < hoist_pos);
@@ -1224,6 +1331,7 @@ shared = "1"
         let plan = hoist::HoistPlan {
             hoisted: vec![],
             enforced: vec![],
+            synced: vec![],
             skipped: vec![],
             changes: vec![],
         };
@@ -1248,7 +1356,9 @@ shared = "1"
 
         let text = report_all_text(&workspace, &unused, &entries, &plan, false);
 
-        let check_pos = text.find("Direct dependency updates and advisories (0):").unwrap();
+        let check_pos = text
+            .find("Direct dependency updates and advisories (0):")
+            .unwrap();
         let none_pos = text[check_pos..].find("  none").unwrap();
         assert!(check_pos + none_pos < text.len());
     }
@@ -1269,7 +1379,9 @@ shared = "1"
 
         // Table order: Unused -> Direct dependency updates -> Hoistable.
         let t1 = stripped.find("Unused workspace dependencies").unwrap();
-        let t2 = stripped.find("Direct dependency updates and advisories").unwrap();
+        let t2 = stripped
+            .find("Direct dependency updates and advisories")
+            .unwrap();
         let t3 = stripped.find("Hoistable workspace dependencies").unwrap();
         assert!(t1 < t2);
         assert!(t2 < t3);
@@ -1305,7 +1417,8 @@ shared = "1"
         let unused = workspace.unused_dependencies().unwrap();
         let plan = make_hoist_plan();
         let mut entry = make_entry(0, "vuln", "1.0.0", Tone::RedBold);
-        entry.warning = "[VULNERABILITY] RUSTSEC-2026-0192: Demo vulnerability [direct]".to_string();
+        entry.warning =
+            "[VULNERABILITY] RUSTSEC-2026-0192: Demo vulnerability [direct]".to_string();
 
         let table = report_all_table(&workspace, &unused, &[entry], &plan, false, true);
         assert!(table.contains(
@@ -1321,6 +1434,7 @@ shared = "1"
         let plan = hoist::HoistPlan {
             hoisted: vec![],
             enforced: vec![],
+            synced: vec![],
             skipped: vec![],
             changes: vec![],
         };
@@ -1356,6 +1470,7 @@ shared = "1"
         let plan = hoist::HoistPlan {
             hoisted: vec![],
             enforced: vec![],
+            synced: vec![],
             skipped: vec![],
             changes: vec![],
         };
@@ -1402,26 +1517,24 @@ shared = "1"
             ],
             license_findings: Vec::new(),
             license_changes: Vec::new(),
-            direct: vec![
-                DependencyRow {
-                    name: "demo-upd".to_string(),
-                    current: SemVersion::new(1, 0, 0),
-                    requirement: Some("^1.0".to_string()),
-                    members: vec![],
-                    status: UpdateStatus::CompatibleUpdate,
-                    latest_compatible: Some(SemVersion::new(1, 2, 0)),
-                    latest_overall: Some(SemVersion::new(2, 0, 0)),
-                    current_age_days: Some(100),
-                    latest_compatible_age_days: Some(30),
-                    latest_age_days: Some(10),
-                    current_stale: false,
-                    latest_stale: false,
-                    current_yanked: false,
-                    prerelease_only: None,
-                    msrv_issues: Vec::new(),
-                    notes: Vec::new(),
-                },
-            ],
+            direct: vec![DependencyRow {
+                name: "demo-upd".to_string(),
+                current: SemVersion::new(1, 0, 0),
+                requirement: Some("^1.0".to_string()),
+                members: vec![],
+                status: UpdateStatus::CompatibleUpdate,
+                latest_compatible: Some(SemVersion::new(1, 2, 0)),
+                latest_overall: Some(SemVersion::new(2, 0, 0)),
+                current_age_days: Some(100),
+                latest_compatible_age_days: Some(30),
+                latest_age_days: Some(10),
+                current_stale: false,
+                latest_stale: false,
+                current_yanked: false,
+                prerelease_only: None,
+                msrv_issues: Vec::new(),
+                notes: Vec::new(),
+            }],
             transitive: Vec::new(),
             notices: Vec::new(),
             skipped: Vec::new(),
@@ -1500,5 +1613,87 @@ shared = "1"
 
         let entries = build_check_entries(&report);
         assert!(entries.is_empty());
+    }
+
+    #[test]
+    fn hoist_text_and_table_include_synced_dependencies() {
+        let root = fixture_workspace("synced-report");
+        let workspace = workspace::Workspace::load(&root.join("Cargo.toml")).unwrap();
+        let plan = hoist::HoistPlan {
+            hoisted: vec![],
+            enforced: vec![],
+            synced: vec![hoist::SyncedDependency {
+                name: "anyhow".to_string(),
+                source: "version = \"1.0\"".to_string(),
+                declarations: 2,
+                manifests: vec![root.join("deps/sub/a/Cargo.toml")],
+                workspaces: vec![root.join("deps/sub/Cargo.toml")],
+            }],
+            skipped: vec![],
+            changes: vec![],
+        };
+
+        let mut text = String::new();
+        print_hoist_plan_to_string(&workspace, &plan, false, &mut text);
+        assert!(text.contains("Nested workspace dependencies to sync (1):"));
+        assert!(text.contains("  - anyhow (version = \"1.0\"; 2 declarations)"));
+        assert!(text.contains("      from deps/sub/Cargo.toml"));
+        assert!(text.contains("      deps/sub/a/Cargo.toml"));
+
+        let table = strip_ansi(&render_hoist_table(&workspace, &plan, false, false));
+        assert!(table.contains("anyhow"));
+        assert!(table.contains("nested workspace sync"));
+        assert!(table.contains("from deps/sub/Cargo.toml"));
+        assert!(table.contains("deps/sub/a/Cargo.toml"));
+
+        assert_eq!(
+            conflict_label(hoist::ConflictType::DefinitionConflict),
+            "definition conflict"
+        );
+        assert_eq!(
+            conflict_label(hoist::ConflictType::MissingWorkspaceSource),
+            "missing workspace source"
+        );
+    }
+
+    #[test]
+    fn fix_hoist_conflict_writes_no_files() {
+        static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let count = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!(
+            "cargo-undep-hoist-conflict-{}-{count}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let root_manifest = "[workspace]\nmembers = [\"deps/sub/a\"]\nexclude = [\"deps\"]\n\n[workspace.dependencies]\nserde = \"1.0\"\n";
+        let member_manifest = "[package]\nname = \"a\"\nversion = \"0.1.0\"\n\n[dependencies]\nserde = { workspace = true }\n";
+        write(&root.join("Cargo.toml"), root_manifest);
+        write(
+            &root.join("deps/sub/Cargo.toml"),
+            "[workspace]\nmembers = [\"a\"]\n\n[workspace.dependencies]\nserde = \"2.0\"\n",
+        );
+        write(&root.join("deps/sub/a/Cargo.toml"), member_manifest);
+
+        let workspace = workspace::Workspace::load(&root.join("Cargo.toml")).unwrap();
+        let error = run_hoist(
+            &workspace,
+            true,
+            false,
+            true,
+            &workspace.manifest_path,
+            None,
+            false,
+        )
+        .unwrap_err();
+
+        assert!(error.contains("serde"));
+        assert_eq!(
+            fs::read_to_string(root.join("Cargo.toml")).unwrap(),
+            root_manifest
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("deps/sub/a/Cargo.toml")).unwrap(),
+            member_manifest
+        );
     }
 }

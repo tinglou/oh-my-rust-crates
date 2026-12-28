@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use toml_edit::{InlineTable, Item, Key, Table, Value};
@@ -56,6 +57,17 @@ pub(crate) struct GitSource {
     pub rev: Option<String>,
 }
 
+/// A normalized dependency definition taken from a nested workspace's
+/// `[workspace.dependencies]` table.
+#[derive(Debug, Clone)]
+pub(crate) struct WorkspaceDepDef {
+    pub package: Option<String>,
+    pub default_features: bool,
+    pub source: Source,
+    pub features: Vec<String>,
+    pub extras: Vec<(String, Value)>,
+}
+
 pub(crate) enum ParseResult {
     Declaration(Box<Declaration>),
     Inherited,
@@ -108,6 +120,105 @@ pub(crate) fn parse_declaration(
         default_features,
         source,
     }))
+}
+
+pub(crate) fn parse_workspace_dep_def(
+    manifest: &Path,
+    workspace_root: &Path,
+    name: &str,
+    item: &Item,
+) -> Result<WorkspaceDepDef, Conflict> {
+    if is_workspace_inherited(item) {
+        return Err(Conflict::new(
+            ConflictType::MissingSource,
+            format!(
+                "workspace dependency `{name}` in {} cannot itself inherit with `workspace = true`",
+                manifest.display()
+            ),
+        ));
+    }
+
+    if get_str(item, "registry").is_some() || get_str(item, "registry-index").is_some() {
+        return Err(Conflict::new(
+            ConflictType::CustomRegistry,
+            "custom registry is not supported",
+        ));
+    }
+
+    let package =
+        get_str(item, "package").and_then(|package| (package != name).then(|| package.to_string()));
+    let default_features = get_bool(item, "default-features").unwrap_or(true);
+    let source = parse_source(workspace_root, name, item)?;
+    let features = parse_features(item, name, manifest)?;
+    let mut extras = BTreeMap::new();
+
+    match item {
+        Item::Value(Value::InlineTable(table)) => {
+            for (key, value) in table.iter() {
+                if !is_known_dependency_key(key) {
+                    extras.insert(key.to_string(), value.clone());
+                }
+            }
+        }
+        Item::Table(table) => {
+            for (key, value) in table.iter() {
+                if !is_known_dependency_key(key)
+                    && let Some(value) = value.as_value()
+                {
+                    extras.insert(key.to_string(), value.clone());
+                }
+            }
+        }
+        _ => {}
+    }
+
+    Ok(WorkspaceDepDef {
+        package,
+        default_features,
+        source,
+        features,
+        extras: extras.into_iter().collect(),
+    })
+}
+
+fn is_known_dependency_key(key: &str) -> bool {
+    SOURCE_KEYS.contains(&key) || matches!(key, "features" | "default-features" | "workspace")
+}
+
+fn parse_features(item: &Item, name: &str, manifest: &Path) -> Result<Vec<String>, Conflict> {
+    let features = match item {
+        Item::Value(Value::InlineTable(table)) => table.get("features"),
+        Item::Table(table) => table.get("features").and_then(Item::as_value),
+        _ => None,
+    };
+    let Some(features) = features else {
+        return Ok(Vec::new());
+    };
+    let Some(array) = features.as_array() else {
+        return Err(Conflict::new(
+            ConflictType::MissingSource,
+            format!(
+                "dependency `{name}` in {} has a non-array `features` value",
+                manifest.display()
+            ),
+        ));
+    };
+    let mut result = Vec::with_capacity(array.len());
+    for value in array.iter() {
+        let Some(feature) = value.as_str() else {
+            return Err(Conflict::new(
+                ConflictType::MissingSource,
+                format!(
+                    "dependency `{name}` in {} has a non-string feature",
+                    manifest.display()
+                ),
+            ));
+        };
+        if !result.iter().any(|existing| existing == feature) {
+            result.push(feature.to_string());
+        }
+    }
+    Ok(result)
 }
 
 fn parse_source(manifest_dir: &Path, _name: &str, item: &Item) -> Result<Source, Conflict> {

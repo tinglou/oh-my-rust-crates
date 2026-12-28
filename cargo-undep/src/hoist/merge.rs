@@ -1,9 +1,10 @@
 use std::collections::BTreeSet;
 use std::fmt;
+use std::path::PathBuf;
 
 use toml_edit::Value;
 
-use super::parse::{Declaration, Source};
+use super::parse::{Declaration, Source, WorkspaceDepDef};
 use super::{Conflict, ConflictType};
 
 #[derive(Debug, Clone)]
@@ -16,6 +17,9 @@ pub(crate) struct Group {
     pub declarations: Vec<Declaration>,
     pub workspace_features: BTreeSet<String>,
     pub extras: Vec<(String, Value)>,
+    pub nested_members: BTreeSet<PathBuf>,
+    pub nested_origins: BTreeSet<PathBuf>,
+    pub nested_declarations: usize,
 }
 
 impl Group {
@@ -29,6 +33,25 @@ impl Group {
             declarations: vec![declaration],
             workspace_features: BTreeSet::new(),
             extras: Vec::new(),
+            nested_members: BTreeSet::new(),
+            nested_origins: BTreeSet::new(),
+            nested_declarations: 0,
+        }
+    }
+
+    pub(crate) fn from_nested(name: String, def: &WorkspaceDepDef) -> Self {
+        Self {
+            name,
+            package: def.package.clone(),
+            default_features: def.default_features,
+            default_features_conflict: false,
+            source: def.source.clone(),
+            declarations: Vec::new(),
+            workspace_features: def.features.iter().cloned().collect(),
+            extras: def.extras.clone(),
+            nested_members: BTreeSet::new(),
+            nested_origins: BTreeSet::new(),
+            nested_declarations: 0,
         }
     }
 
@@ -49,6 +72,52 @@ impl Group {
         self.declarations.push(declaration.clone());
         Ok(())
     }
+
+    pub(crate) fn merge_workspace_def(&mut self, def: &WorkspaceDepDef) -> Result<(), Conflict> {
+        if self.package != def.package {
+            return Err(Conflict::new(
+                ConflictType::PackageConflict,
+                "conflicting package names",
+            ));
+        }
+
+        merge_source(&mut self.source, &def.source)?;
+
+        if self.default_features != def.default_features {
+            self.default_features_conflict = true;
+        }
+
+        self.workspace_features.extend(def.features.iter().cloned());
+        if !extras_equal(&self.extras, &def.extras) {
+            return Err(Conflict::new(
+                ConflictType::DefinitionConflict,
+                "conflicting dependency definitions",
+            ));
+        }
+
+        Ok(())
+    }
+
+    pub(crate) fn attach_nested(
+        &mut self,
+        members: &BTreeSet<PathBuf>,
+        origins: &BTreeSet<PathBuf>,
+        declarations: usize,
+    ) {
+        self.nested_members.extend(members.iter().cloned());
+        self.nested_origins.extend(origins.iter().cloned());
+        self.nested_declarations += declarations;
+    }
+}
+
+pub(crate) fn extras_equal(left: &[(String, Value)], right: &[(String, Value)]) -> bool {
+    left.len() == right.len()
+        && left
+            .iter()
+            .zip(right)
+            .all(|((left_key, left_value), (right_key, right_value))| {
+                left_key == right_key && left_value.to_string() == right_value.to_string()
+            })
 }
 
 pub(crate) fn merge_source(current: &mut Source, incoming: &Source) -> Result<(), Conflict> {
