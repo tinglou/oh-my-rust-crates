@@ -28,7 +28,7 @@
 
 报告过期的直接依赖、发布年龄与长期未更新情况、MSRV 兼容性、覆盖 `Cargo.lock` 依赖图的 RUSTSEC 安全公告、许可证发现与许可证变化，以及 MVP 通知（锁定的当前版本被 yanked、不支持的来源（git、自定义 registry）和缺少元数据）。path 来源的 crate 会被完全忽略（它们是本地/工作区包，而不是 registry 依赖）。`check` 不会写入 `Cargo.toml` 或 `Cargo.lock`；只有工作区无法读取、`Cargo.lock` 缺失或无效、参数错误等致命错误才返回非零退出码。发现安全公告、受限许可证、过期版本或数据不可用等问题会照常报告，并且仍以成功状态退出。
 
-默认只为直接依赖生成更新行；加上 `--all` 后传递依赖的更新信息也会纳入报告。安全公告、yanked 版本和许可证检查始终覆盖 `Cargo.lock` 中的全部非 path 包。元数据从 crates.io 获取并缓存到本地缓存目录（可用 `CARGO_UNDEP_CACHE_DIR` 覆盖）。抓取前 `check` 会检查本地缓存：当公告数据库和 `Cargo.lock` 中每个 registry 包的元数据都已存在，且最旧缓存条目的年龄小于 `--cache-max-age` 天（默认 `7`）时，会自动切换到 offline 模式，跳过全部网络请求，并输出 `Data: cached N days ago; auto offline (< N days)`（不足 1 天时为 `less than 1 day ago`）。如果缓存元数据中缺少某个锁定版本，`check` 会忽略缓存 TTL 对该 crate 的元数据强制重新拉取一次（显式 `--offline` 仍不会联网）。使用 `--cache-max-age 0` 可禁用自动 offline，或使用 `--offline` 强制 offline（即使缓存缺失或过期也直接报告缺失数据为 skipped/unavailable）。需要联网抓取时（例如首次运行且缓存为空），`check` 会在抓取 crates.io 元数据和 RUSTSEC 公告数据库前向 stderr 输出等待提示，避免控制台看起来像卡住。
+默认只为直接依赖生成更新行；加上 `--all` 后传递依赖的更新信息也会纳入报告。安全公告、yanked 版本和许可证检查始终覆盖 `Cargo.lock` 中的全部非 path 包。元数据从 crates.io 获取并缓存到本地缓存目录（可用 `CARGO_UNDEP_CACHE_DIR` 覆盖）。抓取前 `check` 会检查本地缓存：当公告数据库和 `Cargo.lock` 中每个 registry 包的元数据都已存在，且最旧缓存条目的年龄小于自动 offline 的新鲜度窗口时，会自动切换到 offline 模式，跳过全部网络请求，并输出 `Data: cached N days ago; auto offline (< N days)`（不足 1 天时为 `less than 1 day ago`）；该窗口跟随 `--min-publish-age`（经 Cargo 配置解析，默认 3 天回退；`--min-publish-age 0` 禁用自动 offline）。如果缓存元数据中缺少某个锁定版本，`check` 会忽略缓存 TTL 对该 crate 的元数据强制重新拉取一次（显式 `--offline` 仍不会联网）。使用 `--offline` 可强制 offline（即使缓存缺失或过期也直接报告缺失数据为 skipped/unavailable）；`--cache-max-age` 仅控制 RUSTSEC 公告数据库的缓存 TTL（`0` 映射 24 小时）。需要联网抓取时（例如首次运行且缓存为空），`check` 会在抓取 crates.io 元数据和 RUSTSEC 公告数据库前向 stderr 输出等待提示，避免控制台看起来像卡住。
 
 ### 紧凑表格输出（`--table`）
 
@@ -105,7 +105,7 @@ cargo undep check [--offline] [--all] [--stale-days DAYS] [--min-publish-age DAY
 | `--all` | 用于 `check`：将传递依赖更新信息纳入报告 |
 | `--stale-days DAYS` | 用于 `check`：将早于该天数的发布标记为过期（默认 `365`） |
 | `--min-publish-age DAYS` | 用于 `check`：忽略发布不足该天数的更新（命名对应 Cargo 1.100 的 `min-publish-age`；`0` 禁用）。未指定时读取 Cargo 的 `registries.crates-io.min-publish-age` 或 `registry.global-min-publish-age` 以及环境变量，未配置则回退到 `3`；完整优先级见[发布年龄、长期无新版本与 MSRV](#发布年龄长期无新版本与-msrv) |
-| `--cache-max-age DAYS` | 用于 `check`：当完整本地缓存的最旧条目小于该天数时自动使用 offline 模式且不联网（默认 `7`；`0` 禁用自动 offline） |
+| `--cache-max-age DAYS` | 用于 `check`：RUSTSEC 公告数据库缓存 TTL 的天数（`0` 映射 24 小时）；自动 offline 的新鲜度跟随 `--min-publish-age` |
 | `--manifest-path PATH` | 指定工作区根 `Cargo.toml` |
 | `--verbose` | 显示仅因退出 hoist 而跳过的依赖，以及 check 的额外细节（版本要求、声明成员） |
 | `--table` | 将无命令概览和 `check` 报告渲染为紧凑彩色表格 |
