@@ -14,6 +14,8 @@
 
 查找可以安全地在 `[workspace.dependencies]` 中只声明一次、并由成员 crate 继承的依赖。**只把来源（`version`、`path`、`git`）移到工作区层**；成员级属性（`features`、`optional`、`default-features`）保留在成员 manifest。使用 `--fix` 时，也会对已在 `[workspace.dependencies]` 中的依赖强制把成员改为 `workspace = true`（强制继承）。
 
+自动支持伪嵌套工作区。当父工作区通过显式 `members` 列出子工作区（例如 submodule/subtree 引入的 `deps/`，通常同时设置 `exclude = ["deps"]`）中的 crate，且这些 crate 使用 `workspace = true` 继承的依赖只存在于子工作区 `[workspace.dependencies]` 时，`hoist` 会把缺失定义完整复制到父工作区根 `[workspace.dependencies]`。定义沿子工作区链由近到远查找，完整复制 version、path、git、package、features、default-features 和额外属性，并将 `path` 重写为相对父工作区根目录、使用正斜杠的路径。多个子工作区的兼容定义会合并；无法合并时在写入任何文件前报错退出。父工作区已有同名依赖时保留父定义，仅在语义化版本要求冲突时报错退出。父工作区和所有子工作区均无来源的 `workspace = true` 声明会作为跳过项报告（`missing workspace source`）。同步项在独立的 `Nested workspace dependencies to sync (N):` 段落中报告（表格模式为绿色 `nested workspace sync` 行）；只修改父工作区根 manifest，不修改子工作区 manifest。
+
 在成员依赖行尾添加 `# hoist = false`、`# hoist = no` 或 `# hoist = skip` 可以让该依赖退出提升。此时所有成员中的这个依赖都保持不变，并在结果中列为跳过。注解可以与 `category` 组合，用逗号或分号分隔，顺序无关，例如 `# hoist = false, category = parsing`。仅因退出 hoist 而跳过的依赖默认不显示，使用 `--verbose` 查看；其他原因导致的跳过始终显示。
 
 ### `sort` — 合并重复项并按 path 和 crate 分类整理依赖表
@@ -33,7 +35,7 @@
 `--table` 会把无命令的报告和 `check` 输出切换为紧凑的 `comfy-table` 表格：仅表头下方一条分隔线，没有竖线和外框，单元格使用单空格 padding。`check` 表格只保留 `Crate`、`Version`、`Warning` 三列，同一 crate/version 的所有发现与状态信息都会整合进 `Warning` 单元格。表格行按类别优先级排序：漏洞/unsound/yanked、受限许可证、停止维护、其他许可证问题、破坏性更新、requirement 更新、兼容更新、过期、已是最新、MSRV、其他通知，最后是跳过/不可用；同一类别内按 crate 名（不区分大小写）和版本排序。`Warning` 单元格内的多条警告也按相同类别顺序排列，依赖的年龄/版本详情紧随对应状态标签。文本模式与表格模式报告相同的 crate、发现、状态与详情，只是表现形式不同。分组文本报告中，`License findings` 和 `License changes` 条目按风险优先级（受限、弱 copyleft、缺失、无法识别/无效、license-file/allowed）再按 crate 名和版本排序；依赖章节保持按 crate 名和版本排序。发布不足 `--min-publish-age` 天的版本（对应 Cargo 1.100 的 `registry.global-min-publish-age` 冷却机制；命令行选项会覆盖 Cargo 配置，未配置时回退到 `3`）会被忽略，不作为更新目标，也不会产生版本/年龄提示、breaking 备注、MSRV 发现或许可证变更；`--min-publish-age 0`（或 Cargo 配置 `"0"`）可禁用该过滤。当锁定版本与最新版本相同时，只有该发布已过期（超过 `--stale-days`）才报告依赖；新鲜且已是最新的依赖在两种格式中都会被省略。如果只有更新的 prerelease，则忽略该 prerelease 更新（不报告依赖告警或通知）。其他分类的发现（安全公告、许可证、MSRV、跳过数据）仍会出现在报告中；如果没有任何剩余行，表格会输出 `OK: no findings`。对于直接依赖，版本显示为 `locked/requirement`（例如 `0.1.17/0.1`）；如果 requirement 与锁定版本精确相等（带或不带前导 `=`），则只显示 `0.1.17`。详情中不再重复 `requirement: ...`。无命令表格输出为三个表格，顺序与文本相同（未用依赖 → 直接依赖更新与公告 → 可提升依赖），每个表格前有标题名称，空表格不显示：
 - 未用依赖表：无表头，按终端宽度自动分多列，每个 cell 仅一个依赖名称，按名称排序；
 - 直接依赖更新与公告表：`Crate`、`Version`、`Warning` 三列，与 `check --table` 相同；
-- 可提升依赖表：`Dependency`、`Source`、`Cnt`、`Details` 四列，行类型为 `HOISTABLE`、`ENFORCED`、`SKIPPED`。
+- 可提升依赖表：`Dependency`、`Source`、`Cnt`、`Details` 四列，行类型为 `HOISTABLE`、`ENFORCED`、`SYNCED`（绿色 `nested workspace sync`）、`SKIPPED`。
 
 ## 安装
 
@@ -112,7 +114,7 @@ cargo undep check [--offline] [--all] [--stale-days DAYS] [--min-publish-age DAY
 
 不指定命令时，工具按顺序同时报告三类信息：工作区无用依赖（clean）、需要更新的直接依赖及直接依赖的安全公告（check）、可以提升的成员依赖（hoist）。`--fix`、`--build`、`--allow-dirty` 由 `clean`、`hoist`、`sort` 接受；`check` 是只读命令，不接受这些参数。在非工作区根目录运行 `hoist` 时，只处理当前目录下的 crate。
 
-文本模式按顺序输出三个部分；表格模式（`--table`）输出三个表格（无用依赖表、直接依赖更新与公告表、可提升依赖表），空表格不显示。每个表格前有标题名称。末尾按条件给出提示：有无用依赖时提示 `cargo undep clean --fix`，有兼容更新时提示 `cargo update`，有可提升依赖时提示 `cargo undep hoist --fix`，有过滤的检查项时提示 `cargo undep check` 查看完整列表。
+文本模式按顺序输出三个部分；表格模式（`--table`）输出三个表格（无用依赖表、直接依赖更新与公告表、可提升依赖表），空表格不显示。每个表格前有标题名称。末尾按条件给出提示：有无用依赖时提示 `cargo undep clean --fix`，有兼容更新时提示 `cargo update`，有可提升或嵌套同步依赖时提示 `cargo undep hoist --fix`，有过滤的检查项时提示 `cargo undep check` 查看完整列表。
 
 ## 用法示例
 
@@ -271,7 +273,7 @@ $ cargo undep --table
   anyhow       1.0       3             Cargo.toml
 ```
 
-空表格不显示。表格标题加粗居中，表格之间用空行分隔。末尾按条件给出提示：有无用依赖时提示 `cargo undep clean --fix`，有兼容更新时提示 `cargo update`，有可提升依赖时提示 `cargo undep hoist --fix`，有过滤的检查项时提示 `cargo undep check` 查看完整列表。
+空表格不显示。表格标题加粗居中，表格之间用空行分隔。末尾按条件给出提示：有无用依赖时提示 `cargo undep clean --fix`，有兼容更新时提示 `cargo update`，有可提升或嵌套同步依赖时提示 `cargo undep hoist --fix`，有过滤的检查项时提示 `cargo undep check` 查看完整列表。
 
 ### 排序前后对比
 
@@ -327,7 +329,7 @@ serde = "1.0"
 - `[target.'cfg(...)'.dev-dependencies]`
 - `[target.'cfg(...)'.build-dependencies]`
 
-同时支持 inline table 和 `[dependencies.foo]` 子表写法。工作区内的 path 依赖会自动纳入成员继续扫描。支持 `[workspace].members` glob 和 `[workspace].exclude`。
+同时支持 inline table 和 `[dependencies.foo]` 子表写法。工作区内的 path 依赖会自动纳入成员继续扫描。`[workspace].members` 的 glob 展开和自动发现的 path 成员会应用 `[workspace].exclude`，而显式字面量成员即使位于 excluded 目录下也会被包含（与 Cargo 一致），因此伪嵌套的 submodule/subtree 工作区可以被正确发现。
 
 ### 依赖排序规则
 
@@ -408,7 +410,7 @@ unused = "1.0"
 - `0.2` + `0.3` → **跳过**（0.x 次版本不兼容）
 - `default-features` 不一致 → **跳过**（Cargo 无法在不修改成员属性的情况下同时表达两种值）
 
-被跳过的依赖会列出原因，但不会阻止其他依赖被提升。
+被跳过的依赖会列出原因，但不会阻止其他依赖被提升。多个子工作区之间的定义冲突（版本、path、git、package、`default-features` 或额外属性不兼容）以及父/子工作区语义化版本要求冲突是致命错误，会在写入任何文件前中止；父工作区和所有子工作区都无来源时则作为跳过项报告。在子工作区成员目录 scoped 运行 `hoist` 时，同步定义仍写入父工作区根 manifest。
 
 ### 依赖检查（check）
 

@@ -152,12 +152,12 @@ src/hoist/
 - [x] 验收：`cargo test -p cargo-undep hoist::tests`（30 passed）、`overview_tests`（11 passed）通过。
 - [x] 更新本计划并提交推送。
 
-### 阶段 5：文档与最终验收
+### 阶段 5：文档与最终验收（已完成）
 
-- [ ] 更新 `README.md`、`README-cn.md`、`DEVELOPMENT.md`，说明伪嵌套工作区 hoist 行为、synced 输出和冲突策略。
-- [ ] 用临时 fixture 模拟 axescan（`exclude = ["deps"]` + 子工作区独立依赖）做端到端 `hoist` / `--fix` 验证。
-- [ ] 接验收：`cargo fmt -p cargo-undep -- --check`、`cargo clippy -p cargo-undep --all-targets -- -D warnings`、`cargo test -p cargo-undep`、`RUSTDOCFLAGS=-D warnings cargo doc -p cargo-undep --no-deps`。
-- [ ] 更新本计划并提交推送。
+- [x] 更新 `README.md`、`README-cn.md`、`DEVELOPMENT.md`，说明伪嵌套工作区 hoist 行为、synced 输出和冲突策略。
+- [x] 用临时 fixture 模拟 axescan（`exclude = ["deps"]` + 子工作区独立依赖）做端到端 `hoist` / `--fix` 验证：预览列出 synced，`--fix` 仅更新父根 manifest 并重定位 path，子工作区 manifest 未变，二次运行幂等。真实 `E:\workspace\axescan` 当前因父/子 `zstd` 版本要求 `0.14` vs `0.13.3` 语义化冲突按设计报错退出。
+- [x] 最终验收：`cargo fmt -p cargo-undep -- --check`、`cargo clippy -p cargo-undep --all-targets -- -D warnings`、`cargo test -p cargo-undep`（173 passed，使用隔离 TEMP 避免宿主 `~/.cargo/config.toml` 镜像干扰既有 registry 测试）、`RUSTDOCFLAGS='-D warnings' cargo doc -p cargo-undep --no-deps` 全部通过。
+- [x] 更新本计划并提交推送。
 
 ## 风险与约束
 

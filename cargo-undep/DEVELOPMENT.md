@@ -29,7 +29,13 @@ cargo-undep/
 │   ├── main.rs           # Entry point, command dispatch, no-command table renderer
 │   ├── cli.rs            # Clap-based CLI parser (Args, ChangeArgs, CheckArgs, Mode)
 │   ├── workspace.rs      # Workspace discovery, member detection, reference checking
-│   ├── hoist.rs          # Dependency hoisting logic
+│   ├── hoist/            # Dependency hoisting logic
+│   │   ├── mod.rs        # HoistPlan, planning orchestration, reporting types
+│   │   ├── parse.rs      # Dependency table traversal and declaration parsing
+│   │   ├── merge.rs      # Merge rules, version merging, conflict detection
+│   │   ├── render.rs     # Workspace item rendering and path formatting
+│   │   ├── nested.rs     # Pseudo-nested workspace discovery and dependency sync
+│   │   └── tests.rs      # Hoist unit tests
 │   ├── manifest.rs       # Duplicate [workspace.dependencies] merging
 │   ├── sort.rs           # Category-based dependency sorting
 │   ├── cleaner.rs        # Comment-aware line removal
@@ -55,7 +61,7 @@ cargo-undep/
 - `ChangeArgs` (`--fix`, `--build`, `--allow-dirty`) is carried by `Clean(ChangeArgs)`, `Hoist(ChangeArgs)`, and `Sort(ChangeArgs)` only; `Check(CheckArgs)` does not accept change flags, so rejecting `check --fix`/`--build` falls out of clap parsing
 - `Args` keeps global `--verbose`, `--manifest-path`, and `--table`; `--verbose` works for every command (hoist opt-outs, extra check requirements/members)
 - `--table` switches the no-command report and `check` to compact `comfy-table` output; destructive commands keep their existing text output
-- No-command `--table` renders three tables, each preceded by a title and omitted when empty: (1) Unused — no header, multi-column layout, one dependency name per cell, sorted by name; (2) Direct dependency updates and advisories — `Crate` / `Version` / `Warning` columns; (3) Hoistable — `Dependency` / `Source` / `Declarations` / `Details` columns with `HOISTABLE` (cyan), `ENFORCED` (yellow), `SKIPPED` (gray) rows
+- No-command `--table` renders three tables, each preceded by a title and omitted when empty: (1) Unused — no header, multi-column layout, one dependency name per cell, sorted by name; (2) Direct dependency updates and advisories — `Crate` / `Version` / `Warning` columns; (3) Hoistable — `Dependency` / `Source` / `Declarations` / `Details` columns with `HOISTABLE` (cyan), `ENFORCED` (yellow), `SYNCED` / nested workspace sync (green), `SKIPPED` (gray) rows
 - `check --table` uses only `Crate` / `Version` / `Warning` columns; warnings for the same crate/version are aggregated into one row and one `Warning` cell (tone = most severe alert). Text and table modes share the same report set, filtering predicates (`is_quiet_dependency_row`), status labels (`display_status_label`), version labels (`version_with_requirement`), and dependency details (`dependency_info`) so they report the same crates/findings and differ only in layout. Table rows and the warnings inside each `Warning` cell are sorted by category priority (vulnerability/unsound/yanked, restricted license, unmaintained, other license findings, breaking update, requirement update, compatible update, stale, up to date, MSRV, other notices, skipped), with crate name/version tie-breaks for rows and dependency details kept directly after their status warning. Prerelease-only update rows (`prerelease_only.is_some()`) are always quiet and emit no notice. Updates published fewer than `--min-publish-age` ago are filtered out before update analysis and license-change selection, so their version/age fields, breaking notes, and MSRV findings do not appear. `--min-publish-age` takes days; when omitted, `check/config.rs` resolves the cooldown in this order: CLI days; environment (`CARGO_REGISTRIES_CRATES_IO_MIN_PUBLISH_AGE` over `CARGO_REGISTRY_GLOBAL_MIN_PUBLISH_AGE`); config files per key, loading `$CARGO_HOME/config.toml`/`config` first and then `.cargo/config.toml`/`.cargo/config` from the filesystem root down to the invocation directory (or workspace root), so closer directories override farther ones and `.toml` wins over `config` in the same directory; then the 3-day fallback. A `registries.crates-io.min-publish-age` value overrides `registry.global-min-publish-age` regardless of which file or env var supplied it. Cargo's `"0"` and `"N seconds|minutes|hours|days|weeks|months"` syntax is parsed to seconds (sub-day thresholds included); invalid values are ignored and fall through, and `0` disables filtering. When the locked version equals `latest_overall`, the dependency row is omitted in both modes unless the release is stale; findings from other sections still render. Direct dependencies show `locked/requirement` (e.g. `0.1.17/0.1`), collapsing to just `locked` when the requirement exactly equals the locked version (with or without a leading `=`); `requirement: ...` is not repeated. Dependency info omits duplicate `compatible`/`overall` fields when they match, renders stale up-to-date rows as `STALE; latest: N days`, and otherwise prints `locked(N days); latest <version>(M days)` or, when compatible and overall differ, `locked(N days), compatible: <compat>(A days); overall: <overall>(M days)` (with singular `1 day`, no `age`/`is`/`version` filler or internal threshold wording in notes). MSRV notice details use `<required> > <project>` and render as `[MSRV] 1.96.0 > 1.95.0` in the table
 - Clap owns command-line parsing
 
@@ -86,6 +92,7 @@ cargo-undep/
 ### Workspace discovery
 - Reads `[workspace]` from root `Cargo.toml`
 - Supports `members` (globs), `exclude`, and auto-discovery of path dependencies
+- Explicit literal members are not filtered by `exclude` (matching Cargo), while glob expansions and auto-discovered path members are filtered; this allows explicit members under `exclude = ["deps"]` in pseudo-nested submodule/subtree workspaces
 - Root package (if present) is also a member
 - `find_workspace_manifest` falls back to line-based `[workspace]` detection when the manifest is invalid TOML
 - `Workspace::load` is strict; `Workspace::load_for_sort` merges duplicate root `[workspace.dependencies]` entries before parsing and keeps both the original and merged text
@@ -99,13 +106,18 @@ A dependency is "used" if any member declares `workspace = true` in any dependen
 - Preserves commented-out dependency lines (`# name = value`) as boundaries
 - Preserves CRLF line endings
 
-### Hoisting logic (hoist.rs)
+### Hoisting logic (`hoist/`)
 - Collects all member dependency declarations
 - Groups by dependency key
 - Merges compatible version requirements (caret semantics, max lower bound)
 - Skips on: version conflict, default-features mismatch, path/git mismatch, package alias mismatch, custom registry
 - Preserves member-level `features`, `optional`, `default-features`
 - `--hoist --fix` also enforces inheritance for deps already in `[workspace.dependencies]`
+- Pseudo-nested workspaces: for `workspace = true` declarations in members under a nested `[workspace]` manifest (walking upward until the parent root), `nested.rs` searches nested `[workspace.dependencies]` from nearest to farthest, copies the complete definition into the parent root manifest, and relocates `path` relative to the parent root with forward slashes; the nested manifests are never modified
+- Multiple nested definitions merge under the normal hoist rules (compatible versions, ordered feature union, matching `default-features`, package, and extra attributes); unmergeable nested conflicts are fatal and abort the plan before any file is written, with dependency name, conflicting values, workspace manifest paths, and using members in the error
+- A parent definition is preserved when its semantic version requirement is compatible with the nested source (including different source types); incompatible parent/nested semantic version requirements are fatal
+- Inherited declarations with no source in the parent or nested workspaces are reported as skipped with `MissingWorkspaceSource`
+- Synced dependencies are reported separately in `HoistPlan::synced`, text output, and green table rows; scoped runs still write them to the parent root manifest, and repeated runs are idempotent with comments/formatting/CRLF preserved
 
 ### Duplicate merging (manifest.rs)
 - Duplicate keys are invalid TOML, so `toml_edit` cannot parse a manifest that contains them

@@ -14,6 +14,8 @@ Scans every workspace member for `workspace = true` inheritance. A workspace dep
 
 Finds dependencies that can safely be declared once in `[workspace.dependencies]` and inherited by their member crates. Moves only the source (`version`, `path`, `git`) to the workspace level; member-level attributes (`features`, `optional`, `default-features`) stay in the member crate. With `--fix`, also enforces inheritance for dependencies already declared in `[workspace.dependencies]`.
 
+Pseudo-nested workspaces are supported automatically. When a parent workspace explicitly lists crates from a nested workspace (for example a submodule/subtree under `deps/`, commonly with `exclude = ["deps"]`) and those crates inherit `workspace = true` dependencies whose source exists only in the nested workspace's `[workspace.dependencies]`, `hoist` copies the missing definitions into the parent root `[workspace.dependencies]`. Definitions are searched from the nearest nested workspace outward, copied in full (version, path, git, package, features, default-features, and extra attributes), and path values are rewritten relative to the parent workspace root using forward slashes. Compatible definitions from multiple nested workspaces are merged; incompatible definitions abort the run before any file is written. When the parent already declares the dependency, the parent definition is kept; only incompatible semantic version requirements abort the run. A `workspace = true` declaration with no source in the parent or any nested workspace is reported as skipped (`missing workspace source`). Synced entries are reported in a separate `Nested workspace dependencies to sync (N):` section (and as green `nested workspace sync` rows in table mode); only the parent root manifest is modified, never the nested workspace manifests.
+
 Add a trailing comment `# hoist = false`, `# hoist = no`, or `# hoist = skip` to a member dependency to opt it out. The dependency is then left untouched in every member and reported as skipped. Annotations can be combined with `category`, separated by commas or semicolons, in any order, for example `# hoist = false, category = parsing`. Dependencies skipped only because of this opt-out are hidden by default; use `--verbose` to list them. Dependencies skipped for any other reason are always shown.
 
 ### `sort` — Merge duplicates and group dependency tables by path and category
@@ -33,7 +35,7 @@ By default only direct dependencies get update rows; pass `--all` to include tra
 `--table` switches the no-command report and `check` to a compact `comfy-table` output with one header separator line, no vertical borders, no outer frame, and single-space padding. The `check` table has only `Crate`, `Version`, and `Warning` columns; all findings and status details for the same crate/version are integrated into the `Warning` cell. Rows are sorted by category priority: vulnerability/unsound/yanked, restricted license, unmaintained, other license findings, breaking update, requirement update, compatible update, stale, up to date, MSRV, other notices, then skipped/unavailable; ties are ordered by crate name (case-insensitive) and version. Warnings inside a `Warning` cell use the same category order, with dependency age/version details following their status label. Text and table modes report the same crates, findings, statuses, and details; only the layout differs. In the grouped text report, `License findings` and `License changes` entries are ordered by risk priority (restricted, weak copyleft, missing, unrecognized/invalid, license-file/allowed), then by crate name and version; dependency sections stay sorted by crate name and version. Updates published fewer than `--min-publish-age` days ago (matching Cargo 1.100's `registry.global-min-publish-age` cooldown; the CLI option overrides Cargo's config, and the fallback is `3`) are ignored as update targets, including their version/age hints, breaking-update notes, MSRV findings, and license changes; `--min-publish-age 0` (or Cargo config `"0"`) disables this filtering. When the locked version is also the latest version, the dependency is only reported if the release is stale (older than `--stale-days`); fresh up-to-date dependencies are omitted in both formats. If only a newer prerelease exists, the prerelease update is ignored (no dependency warning or notice). Findings from the other sections (security, license, MSRV, skipped data) still appear, and the table prints an `OK: no findings` row when nothing remains. For direct dependencies, the version is shown as `locked/requirement` (for example `0.1.17/0.1`); when the requirement exactly equals the locked version (with or without a leading `=`) only `0.1.17` is shown. `requirement: ...` is not repeated in the details. The no-command table output consists of three tables, in the same order as text (unused → direct updates/advisories → hoistable), each preceded by a title, and empty tables are omitted:
 - Unused table: no header, multi-column layout to fit terminal width, one dependency name per cell, sorted by name;
 - Direct dependency updates and advisories table: `Crate`, `Version`, `Warning` columns, same as `check --table`;
-- Hoistable table: `Dependency`, `Source`, `Cnt`, `Details` columns, row types `HOISTABLE`, `ENFORCED`, `SKIPPED`.
+- Hoistable table: `Dependency`, `Source`, `Cnt`, `Details` columns, row types `HOISTABLE`, `ENFORCED`, `SYNCED` (green `nested workspace sync`), `SKIPPED`.
 
 ## Installation
 
@@ -112,7 +114,7 @@ cargo undep check [--offline] [--all] [--stale-days DAYS] [--min-publish-age DAY
 
 Without a command, the tool reports three categories in order: unused workspace dependencies (clean), direct dependency updates and direct security advisories (check), and hoistable member dependencies (hoist). `--fix`, `--build`, and `--allow-dirty` are accepted by `clean`, `hoist`, and `sort`; `check` is read-only and does not accept them. When run from a member directory, `hoist` only processes crates under the current directory.
 
-Text mode prints the three sections in order; table mode (`--table`) prints three tables (unused, direct updates/advisories, hoistable), each preceded by a title, and empty tables are omitted. Tail hints are printed conditionally: `cargo undep clean --fix` when unused dependencies exist, `cargo update` when compatible updates exist, `cargo undep hoist --fix` when hoistable dependencies exist, and `cargo undep check` for the full check report when some check items were filtered out.
+Text mode prints the three sections in order; table mode (`--table`) prints three tables (unused, direct updates/advisories, hoistable), each preceded by a title, and empty tables are omitted. Tail hints are printed conditionally: `cargo undep clean --fix` when unused dependencies exist, `cargo update` when compatible updates exist, `cargo undep hoist --fix` when hoistable or nested-sync dependencies exist, and `cargo undep check` for the full check report when some check items were filtered out.
 
 ## Usage examples
 
@@ -317,7 +319,7 @@ A `[workspace.dependencies]` entry is considered used when a workspace member de
 - `[target.'cfg(...)'.dev-dependencies]`
 - `[target.'cfg(...)'.build-dependencies]`
 
-Both inline tables and `[dependencies.foo]` sub-tables are supported. Path dependencies within the workspace are automatically followed. `[workspace].members` glob patterns and `[workspace].exclude` are respected.
+Both inline tables and `[dependencies.foo]` sub-tables are supported. Path dependencies within the workspace are automatically followed. `[workspace].members` glob patterns and auto-discovered path members respect `[workspace].exclude`, while explicit literal members are included even when they live under an excluded directory (matching Cargo), which is what makes pseudo-nested submodule/subtree workspaces discoverable.
 
 ### Dependency sorting
 
@@ -398,7 +400,7 @@ Compatible simple version requirements are merged by raising the lower bound (ca
 - `0.2` + `0.3` → **skipped** (incompatible minor in 0.x)
 - Mixed `default-features` → **skipped** (cannot represent both without editing member attributes)
 
-Skipped dependencies are listed with the reason, but do not prevent other dependencies from being hoisted.
+Skipped dependencies are listed with the reason, but do not prevent other dependencies from being hoisted. Conflicts between nested workspaces (incompatible versions, paths, git sources, packages, `default-features`, or extra attributes) and incompatible parent/nested semantic version requirements are fatal and abort before any file is written; missing nested workspace sources are reported as skipped instead. Scoped `hoist` runs from a nested member directory still write synced definitions to the parent workspace root manifest.
 
 ### Dependency check
 
