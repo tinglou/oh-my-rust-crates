@@ -362,14 +362,24 @@ fn non_empty(value: Option<String>) -> Option<String> {
 /// If `[source.crates-io].replace-with` names another source and that source has
 /// a `registry` URL, the registry URL is used as the API base (appended with
 /// `/api/v1/crates`). Otherwise the official crates.io API is returned.
-pub fn resolve_crates_io_api_url(workspace_root: &Path, cargo_home: Option<&Path>) -> String {
+///
+/// When `stop_at` is set, ancestor traversal stops before that directory, so
+/// `.cargo` config at or above it is not read. `cargo_home` is still loaded.
+pub fn resolve_crates_io_api_url(
+    workspace_root: &Path,
+    cargo_home: Option<&Path>,
+    stop_at: Option<&Path>,
+) -> String {
     let mut replace_with: Option<String> = None;
     let mut registries: Vec<(String, String)> = Vec::new(); // (source_name, registry_url)
 
     if let Some(home) = cargo_home {
         load_source_config(home, &mut replace_with, &mut registries);
     }
-    let mut ancestors: Vec<&Path> = workspace_root.ancestors().collect();
+    let mut ancestors: Vec<&Path> = workspace_root
+        .ancestors()
+        .take_while(|dir| stop_at != Some(*dir))
+        .collect();
     for dir in ancestors.drain(..).rev() {
         load_source_config(&dir.join(".cargo"), &mut replace_with, &mut registries);
     }
@@ -678,7 +688,7 @@ registry = "https://mirrors.ustc.edu.cn/crates.io-index"
 "#,
         );
 
-        let url = resolve_crates_io_api_url(&workspace, Some(&cargo_home));
+        let url = resolve_crates_io_api_url(&workspace, Some(&cargo_home), Some(&base));
         assert_eq!(
             url,
             "https://mirrors.ustc.edu.cn/crates.io-index/api/v1/crates"
@@ -694,7 +704,7 @@ registry = "https://mirrors.ustc.edu.cn/crates.io-index"
         fs::create_dir_all(&workspace).unwrap();
 
         // No config at all -> default crates.io API.
-        let url = resolve_crates_io_api_url(&workspace, Some(&cargo_home));
+        let url = resolve_crates_io_api_url(&workspace, Some(&cargo_home), Some(&base));
         assert_eq!(url, DEFAULT_CRATES_IO_API);
         let _ = fs::remove_dir_all(&base);
     }
@@ -724,7 +734,7 @@ registry = "https://local-mirror.example.com"
         );
 
         // Workspace-local config takes precedence over CARGO_HOME.
-        let url = resolve_crates_io_api_url(&workspace, Some(&cargo_home));
+        let url = resolve_crates_io_api_url(&workspace, Some(&cargo_home), Some(&base));
         assert_eq!(url, "https://local-mirror.example.com/api/v1/crates");
         let _ = fs::remove_dir_all(&base);
     }

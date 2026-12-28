@@ -155,6 +155,7 @@ pub fn build_report(workspace: &Workspace, options: &CheckOptions) -> Result<Che
     let api_url = registry::resolve_crates_io_api_url(
         &workspace.root_dir,
         registry::cargo_home_dir().as_deref(),
+        None,
     );
     let cache_ttl = Duration::from_secs(metadata_cache_ttl_secs as u64);
     let client =
