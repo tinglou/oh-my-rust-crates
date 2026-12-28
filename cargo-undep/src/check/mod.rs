@@ -152,20 +152,18 @@ pub fn build_report(workspace: &Workspace, options: &CheckOptions) -> Result<Che
         eprintln!("Fetching crates.io metadata for {count} {noun}...");
     }
 
-    let mut client = RegistryClient::new(
-        cache_dir.clone(),
-        offline,
-        &registry::resolve_crates_io_api_url(
-            &workspace.root_dir,
-            registry::cargo_home_dir().as_deref(),
-        ),
+    let api_url = registry::resolve_crates_io_api_url(
+        &workspace.root_dir,
+        registry::cargo_home_dir().as_deref(),
     );
-    client = client.with_cache_ttl(Duration::from_secs(metadata_cache_ttl_secs as u64));
-    let metadata = client.fetch_many(&fetch_names);
-    let packages_checked = metadata
-        .values()
-        .filter(|result| matches!(result, MetadataResult::Found(_)))
-        .count();
+    let cache_ttl = Duration::from_secs(metadata_cache_ttl_secs as u64);
+    let client =
+        RegistryClient::new(cache_dir.clone(), offline, &api_url).with_cache_ttl(cache_ttl);
+    // Auto-offline only reflects a fresh cache; a locked version missing from
+    // that cache may still be fetched unless the user explicitly passed --offline.
+    let refresh_client = (offline && !options.offline)
+        .then(|| RegistryClient::new(cache_dir.clone(), false, &api_url).with_cache_ttl(cache_ttl));
+    let mut metadata = client.fetch_many(&fetch_names);
 
     // Path-source crates are local workspace/path packages, not registry
     // dependencies; ignore them for advisory matching as well.
@@ -209,11 +207,14 @@ pub fn build_report(workspace: &Workspace, options: &CheckOptions) -> Result<Che
     let mut yanked_seen: HashSet<(String, Version)> = HashSet::new();
     let mut license_findings = Vec::new();
     let mut license_changes = Vec::new();
+    let mut refreshed_crates: HashSet<String> = HashSet::new();
+    let mut auto_offline_refreshed = false;
+    let refresh_client = refresh_client.as_ref().unwrap_or(&client);
 
     for package in &lock_graph.packages {
         match package.source {
             DepSourceKind::Registry => {
-                let Some(result) = metadata.get(&package.name) else {
+                let Some(result) = metadata.get(&package.name).cloned() else {
                     push_skipped(
                         &mut skipped,
                         &mut skipped_seen,
@@ -224,7 +225,24 @@ pub fn build_report(workspace: &Workspace, options: &CheckOptions) -> Result<Che
                     );
                     continue;
                 };
-                match result {
+                let result = if let MetadataResult::Found(info) = &result
+                    && !info
+                        .versions
+                        .iter()
+                        .any(|version| version.version == package.version)
+                    && !options.offline
+                    && refreshed_crates.insert(package.name.clone())
+                {
+                    let refreshed = refresh_client.refresh_metadata(&package.name);
+                    metadata.insert(package.name.clone(), refreshed.clone());
+                    if offline {
+                        auto_offline_refreshed = true;
+                    }
+                    refreshed
+                } else {
+                    result
+                };
+                match &result {
                     MetadataResult::Found(info) => {
                         if let Some(version_info) = info
                             .versions
@@ -307,6 +325,11 @@ pub fn build_report(workspace: &Workspace, options: &CheckOptions) -> Result<Che
             }
         }
     }
+
+    let packages_checked = metadata
+        .values()
+        .filter(|result| matches!(result, MetadataResult::Found(_)))
+        .count();
 
     security.sort_by(|a, b| {
         security_kind_rank(a.kind)
@@ -483,8 +506,12 @@ pub fn build_report(workspace: &Workspace, options: &CheckOptions) -> Result<Che
     Ok(CheckReport {
         manifest_path: workspace.manifest_path.clone(),
         include_transitive: options.all,
-        offline,
-        cache_snapshot_age_secs,
+        offline: offline && !auto_offline_refreshed,
+        cache_snapshot_age_secs: if auto_offline_refreshed {
+            None
+        } else {
+            cache_snapshot_age_secs
+        },
         cache_max_age_days: options.cache_max_age_days,
         stale_days: options.stale_days,
         project_msrv,
@@ -746,7 +773,43 @@ fn detect_toolchain_version() -> Option<Version> {
 mod tests {
     use super::*;
     use std::fs;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
     use std::path::{Path, PathBuf};
+
+    fn serve_once(body: &'static str) -> (String, std::thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            loop {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let _ = stream.set_nonblocking(false);
+                        let mut buf = [0u8; 2048];
+                        let _ = stream.read(&mut buf);
+                        let response = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            body.len(),
+                            body
+                        );
+                        let _ = stream.write_all(response.as_bytes());
+                        let _ = stream.flush();
+                        return;
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        if std::time::Instant::now() >= deadline {
+                            return;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                    Err(_) => return,
+                }
+            }
+        });
+        (format!("http://{addr}"), handle)
+    }
 
     fn temp_dir(name: &str) -> PathBuf {
         static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -1123,6 +1186,95 @@ checksum = "4444444444444444444444444444444444444444444444444444444444444444"
         assert!(report.transitive.iter().any(|row| {
             row.name == "transitive-stale" && row.current_stale && row.latest_stale
         }));
+    }
+
+    #[test]
+    fn missing_locked_version_triggers_one_metadata_refresh() {
+        let root = temp_dir("refresh-locked");
+        let now = SystemTime::now();
+        write(
+            &root.join("Cargo.toml"),
+            r#"[workspace]
+members = ["app"]
+"#,
+        );
+        write(
+            &root.join("app/Cargo.toml"),
+            r#"[package]
+name = "app"
+version = "0.1.0"
+
+[dependencies]
+demo = "^1.1"
+"#,
+        );
+        write(
+            &root.join("Cargo.lock"),
+            r#"version = 3
+
+[[package]]
+name = "app"
+version = "0.1.0"
+dependencies = [
+ "demo",
+]
+
+[[package]]
+name = "demo"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1111111111111111111111111111111111111111111111111111111111111111"
+"#,
+        );
+        let cache = root.join("cache");
+        write(
+            &cache.join("crates/demo.json"),
+            r#"{"versions":[{"num":"1.0.0","created_at":"2024-01-01T00:00:00Z","yanked":false,"license":"MIT"}]}"#,
+        );
+        fs::create_dir_all(cache.join("advisory-db/crates")).unwrap();
+        write(
+            &cache.join("advisory-db/.cargo-undep-updated"),
+            &time::unix_seconds(now).unwrap().to_string(),
+        );
+
+        let body = r#"{"versions":[
+            {"num":"1.0.0","created_at":"2024-01-01T00:00:00Z","yanked":false,"license":"MIT"},
+            {"num":"1.1.0","created_at":"2024-06-01T00:00:00Z","yanked":false,"license":"GPL-3.0"}
+        ]}"#;
+        let (base_url, server) = serve_once(body);
+        write(
+            &root.join(".cargo/config.toml"),
+            &format!(
+                r#"[source.crates-io]
+replace-with = "local"
+[source.local]
+registry = "{base_url}"
+"#
+            ),
+        );
+
+        let workspace = Workspace::load(&root.join("Cargo.toml")).unwrap();
+        let options = CheckOptions {
+            offline: false,
+            min_publish_age_days: Some(0),
+            cache_dir: Some(cache),
+            now: Some(now),
+            ..CheckOptions::default()
+        };
+        let report = build_report(&workspace, &options).unwrap();
+        server.join().unwrap();
+
+        assert!(!report.skipped.iter().any(|item| {
+            item.category == "LICENSE"
+                && item.package == "demo"
+                && item.detail == "not in registry metadata"
+        }));
+        assert!(report.license_findings.iter().any(|finding| {
+            finding.package == "demo"
+                && finding.version == Version::new(1, 1, 0)
+                && finding.kind == LicenseFindingKind::Restricted
+        }));
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

@@ -24,6 +24,13 @@ const DEFAULT_CRATES_IO_API: &str = "https://crates.io/api/v1/crates";
 const DEFAULT_CACHE_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 const MAX_WORKERS: usize = 8;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MirrorStatus {
+    Untested,
+    Available,
+    Unavailable,
+}
+
 /// Resolve the cache directory used for crates.io metadata and the advisory database.
 pub fn default_cache_dir() -> PathBuf {
     if let Some(value) = std::env::var_os("CARGO_UNDEP_CACHE_DIR")
@@ -57,6 +64,7 @@ pub struct RegistryClient {
     cache_ttl: Duration,
     agent: ureq::Agent,
     base_url: String,
+    mirror_status: Arc<Mutex<MirrorStatus>>,
 }
 
 impl RegistryClient {
@@ -78,6 +86,7 @@ impl RegistryClient {
             cache_ttl: DEFAULT_CACHE_TTL,
             agent,
             base_url: base_url.to_string(),
+            mirror_status: Arc::new(Mutex::new(MirrorStatus::Untested)),
         }
     }
 
@@ -110,62 +119,110 @@ impl RegistryClient {
             return cached.clone();
         }
 
+        self.fetch_and_cache(name, &path, cached)
+    }
+
+    /// Re-fetch metadata for one crate, ignoring the cache TTL.
+    ///
+    /// Used when cached metadata does not contain a locked version, for example
+    /// after `Cargo.lock` was updated within the cache TTL. Offline mode still
+    /// returns only the cached copy, and a failed request falls back to it.
+    pub fn refresh_metadata(&self, name: &str) -> MetadataResult {
+        let path = Self::cache_file_path(&self.cache_dir, name);
+        let cached = read_cache(&path);
+
+        if self.offline {
+            return cached.unwrap_or_else(|| {
+                MetadataResult::Unavailable("not cached (offline)".to_string())
+            });
+        }
+
+        self.fetch_and_cache(name, &path, cached)
+    }
+
+    fn fetch_and_cache(
+        &self,
+        name: &str,
+        path: &Path,
+        cached: Option<MetadataResult>,
+    ) -> MetadataResult {
         match self.fetch_remote(name) {
             Ok((result, raw)) => {
                 if let Some(raw) = raw {
-                    let _ = write_cache(&path, &raw);
+                    let _ = write_cache(path, &raw);
                 }
                 result
             }
-            Err(error) => {
-                if let Some(cached) = cached {
-                    cached
-                } else {
-                    MetadataResult::Unavailable(error)
-                }
+            Err(error) => cached.unwrap_or_else(|| MetadataResult::Unavailable(error)),
+        }
+    }
+
+    fn fetch_from(
+        &self,
+        base_url: &str,
+        name: &str,
+    ) -> Result<(MetadataResult, Option<String>), String> {
+        let full_url = format!(
+            "{base_url}/{name}",
+            base_url = base_url.trim_end_matches('/')
+        );
+        match self.agent.get(&full_url).call() {
+            Ok(mut response) => {
+                let body = response
+                    .body_mut()
+                    .read_to_string()
+                    .map_err(|error| format!("failed to read response: {error}"))?;
+                let parsed: ApiCrate = serde_json::from_str(&body)
+                    .map_err(|error| format!("invalid metadata: {error}"))?;
+                Ok((MetadataResult::Found(parsed.into_info()), Some(body)))
             }
+            Err(ureq::Error::StatusCode(404)) => Ok((MetadataResult::NotFound, None)),
+            Err(error) => Err(format!("request failed: {error}")),
         }
     }
 
     fn fetch_remote(&self, name: &str) -> Result<(MetadataResult, Option<String>), String> {
-        let urls: Vec<String> =
-            if self.base_url.trim_end_matches('/') == DEFAULT_CRATES_IO_API.trim_end_matches('/') {
-                vec![DEFAULT_CRATES_IO_API.to_string()]
-            } else {
-                vec![self.base_url.clone(), DEFAULT_CRATES_IO_API.to_string()]
-            };
+        let is_mirror =
+            self.base_url.trim_end_matches('/') != DEFAULT_CRATES_IO_API.trim_end_matches('/');
+        if !is_mirror {
+            return self.fetch_from(DEFAULT_CRATES_IO_API, name);
+        }
 
-        let mut last_error = String::new();
-        let last_index = urls.len() - 1;
-        for (idx, url) in urls.iter().enumerate() {
-            let full_url = format!("{url}/{name}", url = url.trim_end_matches('/'));
-            match self.agent.get(&full_url).call() {
-                Ok(mut response) => {
-                    let body = response
-                        .body_mut()
-                        .read_to_string()
-                        .map_err(|error| format!("failed to read response: {error}"))?;
-                    let parsed: ApiCrate = serde_json::from_str(&body)
-                        .map_err(|error| format!("invalid metadata: {error}"))?;
-                    return Ok((MetadataResult::Found(parsed.into_info()), Some(body)));
-                }
-                Err(ureq::Error::StatusCode(404)) => {
-                    if idx == last_index {
-                        return Ok((MetadataResult::NotFound, None));
+        // Probe the configured mirror once per client. The first request holds
+        // the state lock so concurrent workers wait instead of all hitting a
+        // misconfigured or missing mirror API.
+        let mut status = self.mirror_status.lock().unwrap();
+        match *status {
+            MirrorStatus::Unavailable => {
+                drop(status);
+                self.fetch_from(DEFAULT_CRATES_IO_API, name)
+            }
+            MirrorStatus::Available => {
+                drop(status);
+                match self.fetch_from(&self.base_url, name) {
+                    Ok((MetadataResult::NotFound, _)) | Err(_) => {
+                        // A missing crate on the mirror: confirm on crates.io.
+                        self.fetch_from(DEFAULT_CRATES_IO_API, name)
                     }
-                    // Mirror returned 404; try the next source (crates.io).
-                    continue;
+                    result => result,
                 }
-                Err(error) => {
-                    last_error = format!("request failed: {error}");
-                    if idx == last_index {
-                        return Err(last_error);
-                    }
-                    continue;
+            }
+            MirrorStatus::Untested => {
+                let mirror_result = self.fetch_from(&self.base_url, name);
+                let mirror_works = matches!(mirror_result, Ok((MetadataResult::Found(_), _)));
+                *status = if mirror_works {
+                    MirrorStatus::Available
+                } else {
+                    MirrorStatus::Unavailable
+                };
+                drop(status);
+                if mirror_works {
+                    mirror_result
+                } else {
+                    self.fetch_from(DEFAULT_CRATES_IO_API, name)
                 }
             }
         }
-        Err(last_error)
     }
 
     /// Fetch metadata for many crates, deduplicating names and using a small worker pool.
@@ -418,7 +475,44 @@ fn load_source_config_file(
 
 #[cfg(test)]
 mod tests {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
     use super::*;
+
+    fn serve_once(body: &'static str) -> (String, std::thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            loop {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let _ = stream.set_nonblocking(false);
+                        let mut buf = [0u8; 2048];
+                        let _ = stream.read(&mut buf);
+                        let response = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            body.len(),
+                            body
+                        );
+                        let _ = stream.write_all(response.as_bytes());
+                        let _ = stream.flush();
+                        return;
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        if std::time::Instant::now() >= deadline {
+                            return;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                    Err(_) => return,
+                }
+            }
+        });
+        (format!("http://{addr}/api/v1/crates"), handle)
+    }
 
     fn temp_cache(name: &str) -> PathBuf {
         static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -504,6 +598,68 @@ mod tests {
             results.get("missing"),
             Some(MetadataResult::Unavailable(_))
         ));
+    }
+
+    #[test]
+    fn refresh_metadata_ignores_cache_ttl_and_updates_cache() {
+        let cache_dir = temp_cache("refresh");
+        let crates_dir = cache_dir.join("crates");
+        fs::create_dir_all(&crates_dir).unwrap();
+        fs::write(
+            crates_dir.join("demo.json"),
+            r#"{"versions":[{"num":"1.0.0","yanked":false,"license":"MIT"}]}"#,
+        )
+        .unwrap();
+        let body = r#"{"versions":[{"num":"1.0.0","yanked":false,"license":"MIT"},{"num":"1.1.0","yanked":false,"license":"MIT"}]}"#;
+        let (base_url, server) = serve_once(body);
+        let client = RegistryClient::new(cache_dir.clone(), false, &base_url)
+            .with_cache_ttl(Duration::from_secs(24 * 60 * 60));
+
+        // The cached copy is fresh, so a normal lookup does not fetch 1.1.0.
+        match client.metadata("demo") {
+            MetadataResult::Found(info) => assert_eq!(info.versions.len(), 1),
+            other => panic!("unexpected metadata result: {other:?}"),
+        }
+
+        match client.refresh_metadata("demo") {
+            MetadataResult::Found(info) => {
+                assert_eq!(info.versions.len(), 2);
+                assert_eq!(info.versions[1].version, Version::parse("1.1.0").unwrap());
+            }
+            other => panic!("unexpected metadata result: {other:?}"),
+        }
+        server.join().unwrap();
+
+        let cached =
+            fs::read_to_string(RegistryClient::cache_file_path(&cache_dir, "demo")).unwrap();
+        assert!(cached.contains("1.1.0"));
+        let _ = fs::remove_dir_all(&cache_dir);
+    }
+
+    #[test]
+    fn refresh_metadata_respects_offline_mode() {
+        let cache_dir = temp_cache("refresh-offline");
+        let crates_dir = cache_dir.join("crates");
+        fs::create_dir_all(&crates_dir).unwrap();
+        fs::write(
+            crates_dir.join("demo.json"),
+            r#"{"versions":[{"num":"1.0.0","yanked":false,"license":"MIT"}]}"#,
+        )
+        .unwrap();
+
+        let client = RegistryClient::new(cache_dir.clone(), true, DEFAULT_CRATES_IO_API);
+        match client.refresh_metadata("demo") {
+            MetadataResult::Found(info) => {
+                assert_eq!(info.versions.len(), 1);
+                assert_eq!(info.versions[0].version, Version::parse("1.0.0").unwrap());
+            }
+            other => panic!("unexpected metadata result: {other:?}"),
+        }
+        match client.refresh_metadata("missing") {
+            MetadataResult::Unavailable(reason) => assert!(reason.contains("offline")),
+            other => panic!("unexpected metadata result: {other:?}"),
+        }
+        let _ = fs::remove_dir_all(&cache_dir);
     }
 
     #[test]
