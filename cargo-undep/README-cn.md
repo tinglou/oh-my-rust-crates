@@ -410,7 +410,20 @@ unused = "1.0"
 - `0.2` + `0.3` → **跳过**（0.x 次版本不兼容）
 - `default-features` 不一致 → **跳过**（Cargo 无法在不修改成员属性的情况下同时表达两种值）
 
-被跳过的依赖会列出原因，但不会阻止其他依赖被提升。多个子工作区之间的定义冲突（版本、path、git、package、`default-features` 或额外属性不兼容）以及父/子工作区语义化版本要求冲突是致命错误，会在写入任何文件前中止；父工作区和所有子工作区都无来源时则作为跳过项报告。在子工作区成员目录 scoped 运行 `hoist` 时，同步定义仍写入父工作区根 manifest。
+被跳过的依赖会列出原因，但不会阻止其他依赖被提升。
+
+### 伪嵌套工作区
+
+Cargo 不支持真正的嵌套工作区，但实际项目常通过伪嵌套方式管理：父 `Cargo.toml` 显式把嵌套工作区下的 crate（例如通过 submodule/subtree 引入的 `deps/<group>/...`，通常同时设置 `exclude = ["deps"]`）列为 `members`，而每个嵌套工作区拥有自己的 `[workspace]` 和 `[workspace.dependencies]`。`hoist` 会自动处理，无需新增 CLI 开关：
+
+- **成员发现**：显式字面量 `members` 不受 `exclude` 过滤（与 Cargo 一致）；glob 展开和自动发现的 path 成员仍受 `exclude` 过滤。
+- **来源查找**：对成员所有依赖表（`dependencies`、`dev-dependencies`、`build-dependencies` 及 target 专用表）中的 `workspace = true`，从成员目录向上遍历到父工作区根目录（不包含父根），按由近到远检查嵌套 `[workspace]` manifest，最近的定义优先。
+- **复制与 path 重定位**：完整复制嵌套定义，包括 `version`、`path`、`git`、`branch`、`tag`、`rev`、`package`、`features`、`default-features` 及额外属性。嵌套 `path` 先相对子工作区根做词法规范化，再重写为相对父工作区根、正斜杠且不带 `./` 前缀的路径；不校验目标目录是否存在。
+- **多个嵌套定义合并**：沿用普通 hoist 规则（兼容版本合并、`features` 有序去重并集、`default-features` 和其他字段必须一致）。无法合并的嵌套定义（语义化版本冲突、`path`/`git`/`package` 不同、`default-features` 或额外属性冲突）是致命错误：在写入任何文件前返回错误，并包含依赖名、冲突值/版本、嵌套 manifest 路径和使用成员 manifest。
+- **父工作区已有定义**：保留父定义不覆盖。仅父/子语义化版本要求不兼容时致命报错；语义化版本兼容时即使来源类型不同（例如父 `path` 与子 `git`）也保留父定义。
+- **缺失来源**：父工作区和所有嵌套工作区均无定义时，作为 skipped 报告 `missing workspace source`（`MissingWorkspaceSource`）。
+- **普通成员显式声明**：普通成员的显式依赖与嵌套来源同名时，兼容则按原逻辑提升并改写成员；冲突保持现有 skipped 行为。
+- **写入与报告**：同步项只写入父工作区根 `[workspace.dependencies]`，绝不修改嵌套工作区 manifest。从嵌套成员目录 scoped 运行仍写入父根 manifest。重复运行保持幂等，并保留注释、格式和 CRLF 行尾。同步项在独立的 `Nested workspace dependencies to sync (N):` 段落报告（表格模式为绿色 `nested workspace sync` 行），并触发总览中的 `cargo undep hoist --fix` 提示及 `--fix` 统计数量。
 
 ### 依赖检查（check）
 

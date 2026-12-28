@@ -400,7 +400,20 @@ Compatible simple version requirements are merged by raising the lower bound (ca
 - `0.2` + `0.3` → **skipped** (incompatible minor in 0.x)
 - Mixed `default-features` → **skipped** (cannot represent both without editing member attributes)
 
-Skipped dependencies are listed with the reason, but do not prevent other dependencies from being hoisted. Conflicts between nested workspaces (incompatible versions, paths, git sources, packages, `default-features`, or extra attributes) and incompatible parent/nested semantic version requirements are fatal and abort before any file is written; missing nested workspace sources are reported as skipped instead. Scoped `hoist` runs from a nested member directory still write synced definitions to the parent workspace root manifest.
+Skipped dependencies are listed with the reason, but do not prevent other dependencies from being hoisted.
+
+### Pseudo-nested workspaces
+
+Cargo does not support true nested workspaces, but projects often simulate them: the parent `Cargo.toml` explicitly lists crates under a nested workspace (for example `deps/<group>/...` brought in via submodule or subtree, commonly with `exclude = ["deps"]`) as `members`, while each nested workspace has its own `[workspace]` and `[workspace.dependencies]`. `hoist` handles this automatically with no extra CLI switch:
+
+- **Discovery**: explicit literal `members` are not filtered by `exclude`, matching Cargo, while glob expansions and auto-discovered path members still are.
+- **Source lookup**: for every `workspace = true` declaration in any member dependency table (`dependencies`, `dev-dependencies`, `build-dependencies`, and target-specific tables), `hoist` walks upward from the member directory to the parent workspace root (excluding the parent root) and checks nested `[workspace]` manifests from nearest to farthest. The nearest definition wins.
+- **Copying and path relocation**: the complete nested definition is copied, including `version`, `path`, `git`, `branch`, `tag`, `rev`, `package`, `features`, `default-features`, and extra attributes. A nested `path` is resolved lexically relative to the nested workspace root and rewritten relative to the parent workspace root using forward slashes without a leading `./`. The target directory is not checked for existence.
+- **Merging nested definitions**: compatible definitions from multiple nested workspaces are merged with the normal hoist rules (compatible versions merged, `features` combined as an ordered deduplicated union, `default-features` and other fields must agree). Incompatible nested definitions (semantic version conflict, different `path`/`git`/`package`, `default-features`, or extra attributes) are fatal: the plan returns an error before any file is written, reporting the dependency name, conflicting values/versions, nested manifest paths, and using member manifests.
+- **Parent definition already exists**: the parent definition is kept unchanged. Only incompatible semantic version requirements between the parent and nested source are fatal; compatible semantic versions are kept even when the source types differ (for example parent `path` vs nested `git`).
+- **Missing source**: if neither the parent nor any nested workspace defines the inherited dependency, it is reported as skipped with `missing workspace source` (`MissingWorkspaceSource`).
+- **Explicit member declarations**: when a regular member's explicit dependency shares a key with a nested source, compatible definitions are hoisted and the explicit member is rewritten as usual; conflicts keep the existing skipped behavior.
+- **Writes and reporting**: synced entries are written only to the parent root `[workspace.dependencies]`; nested workspace manifests are never modified. Scoped runs from a nested member directory still write to the parent root manifest. Repeated runs are idempotent and preserve comments, formatting, and CRLF line endings. Synced entries are reported separately under `Nested workspace dependencies to sync (N):` (green `nested workspace sync` rows in table mode), and they trigger the `cargo undep hoist --fix` overview hint and `--fix` summary count.
 
 ### Dependency check
 
