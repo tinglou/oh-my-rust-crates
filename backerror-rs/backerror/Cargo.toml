@@ -17,11 +17,11 @@ repository.workspace = true
 
 
 [dependencies]
-backerror-macros = { path = "../backerror-macros", version = "0.2.0" }
+backerror-macros = { workspace = true }
 
 
 [dev-dependencies]
-thiserror = "2"
+thiserror = { workspace = true }
 
 [features]
 default = ["force_backtrace", "release_off"]

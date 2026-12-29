@@ -24,6 +24,38 @@ license = "Apache-2.0"
 edition = "2024"
 repository = "https://github.com/tinglou/oh-my-rust-crates"
 
+[workspace.dependencies]
+anyhow = "1.0.102"
+arc-swap = "1.9"
+backerror-macros = { path = "backerror-rs/backerror-macros", version = "0.2.0" }
+crossterm = { version = "0.29", default-features = false }
+dirs = "7.0.0"
+erfs-gen = { path = "erfs/erfs-gen", version = "0.2.0" }
+erfs-rt = { path = "erfs/erfs-rt", version = "0.2.0" }
+flate2 = "1"
+glob = "0.3"
+log = "0.4"
+log4rs = "1.4.0"
+pnet_base = { version = "0.35.0", default-features = false }
+proc-macro2 = "1.0"
+quote = "1.0"
+rustsec = { version = "0.34", default-features = false }
+semver = "1"
+serde_json = "1.0"
+syn = "3.0"
+tar = "0.4"
+toml_edit = "0.25"
+toml_parser = "1"
+tracing = "0.1"
+tracing-subscriber = "0.3"
+ureq = { version = "3.6", default-features = false }
+which = "8.0"
+clap = "4.5"
+comfy-table = "8.0"
+macaddr-ouidb-support = { path = "mac-oui/macaddr-ouidb-support", version = "0.2.3", default-features = false }
+serde = "1.0.228"
+thiserror = "2.0.18"
+
 
 [profile.release]
 debug = false     # 是否生成 debug 信息

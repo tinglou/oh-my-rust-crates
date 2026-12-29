@@ -21,9 +21,9 @@ name = "erfs-tool"
 path = "src/main.rs"
 
 [dependencies]
-clap = { version = "4.5", features = ["derive"] }
-comfy-table = { version = "8.0", default-features = false }
-erfs-rt = { path = "../erfs-rt", version = "0.2.0" }
+clap = { workspace = true, features = ["derive"] }
+comfy-table = { workspace = true }
+erfs-rt = { workspace = true }
 
 [dev-dependencies]
-erfs-gen = { path = "../erfs-gen", version = "0.2.0" }
+erfs-gen = { workspace = true }

@@ -20,9 +20,9 @@ proc-macro = true
 
 
 [dependencies]
-proc-macro2 = "1.0"
-quote = "1.0"
-syn = { version = "3.0", features = ["full"] }
+proc-macro2 = { workspace = true }
+quote = { workspace = true }
+syn = { workspace = true, features = ["full"] }
 
 [dev-dependencies]
-thiserror = "2.0.18"
+thiserror = { workspace = true }
