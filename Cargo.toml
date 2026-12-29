@@ -12,10 +12,6 @@ members = [
     "erfs/erfs-gen",
     "erfs/erfs-tool",
 
-    "hypervectorscan-rs/hypervectorscan",
-    "hypervectorscan-rs/hypervectorscan-sys",
-    "hypervectorscan-rs/hyperscan-src",
-    "hypervectorscan-rs/vectorscan-src",
     "cargo-undep",
 ]
 
