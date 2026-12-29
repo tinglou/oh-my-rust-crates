@@ -11,7 +11,6 @@ A collection of focused Rust crates for diagnostics, networking, embedded resour
 | [backerror](backerror-rs/backerror/README.md) | Java-style error locations and stack traces built on `thiserror` |
 | [macaddr-ouidb](mac-oui/macaddr-ouidb/README.md) | Fast, embedded MAC OUI lookup with region data, virtual NIC detection, and `no_std` support |
 | [conan2-rs](conan2-rs/README.md) | Conan 2 integration for Cargo build scripts and FFI projects |
-| [hypervectorscan](hypervectorscan-rs/hypervectorscan/README.md) | Safe, high-level Rust bindings for Hyperscan / Vectorscan multi-pattern matching |
 | [init-log4rs](init-log4rs/README.md) | Zero-config `log4rs` discovery, creation, and initialization |
 | [erfs-rt](erfs/README.md) | `no_std` runtime for zero-copy access to embedded ERFS resource images |
 | [erfs-gen](erfs/README.md) | Build-time ERFS image generator and command-line tool |
@@ -43,14 +42,6 @@ See [mac-oui/macaddr-ouidb/README.md](mac-oui/macaddr-ouidb/README.md) for the A
 `conan2-rs` provides a Rust interface to the [Conan 2](https://docs.conan.io/2/) package manager, so FFI crates can install native C/C++ dependencies directly from `build.rs`.
 
 See [conan2-rs/README.md](conan2-rs/README.md) for a complete `build.rs` example and API overview.
-
-### hypervectorscan
-
-**Safe Rust wrapper for Hyperscan / Vectorscan**
-
-`hypervectorscan` exposes a safe, high-level API for [Hyperscan](https://github.com/intel/hyperscan) / [Vectorscan](https://github.com/VectorCamp/vectorscan). It supports block, streaming, and vectored scanning, with automatic C library detection through conan, vcpkg, the system, or vendored builds.
-
-See [hypervectorscan-rs/hypervectorscan/README.md](hypervectorscan-rs/hypervectorscan/README.md) for examples, features, and linking notes.
 
 ### init-log4rs
 

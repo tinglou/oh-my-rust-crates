@@ -7,7 +7,6 @@ This document covers building, testing, and releasing the crates in this workspa
 - Rust stable with Edition 2024 support
 - Cargo
 - Git
-- Optional native toolchains for `hypervectorscan`: Conan, vcpkg, or a system Hyperscan/Vectorscan installation
 
 ## Workspace layout
 
@@ -17,7 +16,6 @@ The Cargo workspace includes:
 - `mac-oui/macaddr-ouidb` and `mac-oui/macaddr-ouidb-support`
 - `conan2-rs`
 - `erfs/erfs-rt` and `erfs/erfs-gen`
-- `hypervectorscan-rs/hypervectorscan`, `hypervectorscan-sys`, `hyperscan-src`, and `vectorscan-src`
 - `init-log4rs`
 - `cargo-undep`
 
@@ -44,7 +42,13 @@ cargo clippy -p cargo-undep --all-targets -- -D warnings
 
 ## Releasing
 
-Releases use `cargo-release` and `git-cliff`. See the detailed release guide in [release.md](release.md).
+Releases use [cargo-release](https://github.com/crate-ci/crate-release) and [git-cliff](https://git-cliff.org):
+
+- Each crate is released independently with `cargo release <level|version> -p <crate> -x`
+- Tags follow the `<crate-name>-v<version>` pattern (e.g. `macaddr-ouidb-v0.3.1`)
+- Configure per-crate tag prefixes and changelog paths in a `release.toml` inside each crate directory
+- Commits should follow [Conventional Commits](https://www.conventionalcommits.org/); `git-cliff` turns them into per-crate `CHANGELOG.md` entries via a `pre-release-hook`
+- Always dry-run first: `cargo release patch -p <crate>` (without `-x`)
 
 ## Contributing
 

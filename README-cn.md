@@ -11,7 +11,6 @@
 | [backerror](backerror-rs/backerror/README-cn.md) | 基于 `thiserror` 的 Java 风格错误位置与调用栈 |
 | [macaddr-ouidb](mac-oui/macaddr-ouidb/README-cn.md) | 内嵌数据的高速 MAC OUI 查询，支持地区信息、虚拟网卡识别与 `no_std` |
 | [conan2-rs](conan2-rs/README-cn.md) | 在 Cargo `build.rs` 与 FFI 项目中集成 Conan 2 |
-| [hypervectorscan](hypervectorscan-rs/hypervectorscan/README-cn.md) | Hyperscan / Vectorscan 多模式匹配的安全高层 Rust 封装 |
 | [init-log4rs](init-log4rs/README-cn.md) | 零配置发现、创建并初始化 `log4rs` |
 | [erfs-rt](erfs/README-cn.md) | 零拷贝读取内嵌 ERFS 资源镜像的 `no_std` 运行时 |
 | [erfs-gen](erfs/README-cn.md) | 构建期 ERFS 镜像生成库与命令行工具 |
@@ -43,14 +42,6 @@
 `conan2-rs` 为 [Conan 2](https://docs.conan.io/2/) 包管理器提供 Rust 接口，使 FFI crate 可以直接在 `build.rs` 中安装原生 C/C++ 依赖。
 
 详见 [conan2-rs/README-cn.md](conan2-rs/README-cn.md)。
-
-### hypervectorscan
-
-**Hyperscan / Vectorscan 安全 Rust 封装**
-
-`hypervectorscan` 为 [Hyperscan](https://github.com/intel/hyperscan) / [Vectorscan](https://github.com/VectorCamp/vectorscan) 提供安全、高层的 Rust API。支持 block、streaming 和 vectored 扫描，并可通过 conan、vcpkg、系统库或 vendored 构建自动检测 C 库。
-
-详见 [hypervectorscan-rs/hypervectorscan/README-cn.md](hypervectorscan-rs/hypervectorscan/README-cn.md)。
 
 ### init-log4rs
 
